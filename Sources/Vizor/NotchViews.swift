@@ -42,8 +42,14 @@ final class NotchModel: ObservableObject {
         player.hasTrack && (!settings.hideWhenPaused || player.isPlaying)
     }
 
-    /// Accent used for artist text, progress and visualizer.
-    var accent: Color { settings.useAlbumColour ? player.accent : .white }
+    /// The chosen text colour: song title, artist, visualizer and progress bar.
+    var colour: Color {
+        switch settings.textColour {
+        case .album: return player.accent
+        case .white: return .white
+        case .custom: return settings.customColour
+        }
+    }
 }
 
 /// The notch outline: square top edge that curves inward into the screen edge,
@@ -123,6 +129,10 @@ struct ClosedView: View {
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var settings = VizorSettings.shared
+    /// Shared clock so both halves of the split title ticker stay in step.
+    @State private var tickerStart = Date()
+
+    private enum Wing { case left, right }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -130,8 +140,7 @@ struct ClosedView: View {
                 if settings.showAlbumArt {
                     ArtworkView(size: model.artSize, radius: 4)
                 }
-                MarqueeText(text: player.title, size: 11, weight: .semibold, color: .white,
-                            width: model.marqueeWidth)
+                wingText(.left)
             }
             .padding(.leading, 8)
             .frame(width: model.wingWidth, alignment: .leading)
@@ -139,11 +148,9 @@ struct ClosedView: View {
             Color.clear.frame(width: model.notchWidth)
 
             HStack(spacing: 8) {
-                MarqueeText(text: player.artist, size: 11, weight: .medium,
-                            color: settings.useAlbumColour ? model.accent.opacity(0.9) : .white.opacity(0.7),
-                            width: model.marqueeWidth)
+                wingText(.right)
                 if settings.showVisualizer {
-                    VisualizerView(playing: player.isPlaying, color: model.accent)
+                    VisualizerView(playing: player.isPlaying, color: model.colour)
                         .frame(width: model.artSize - 4, height: model.artSize - 8)
                 }
             }
@@ -151,6 +158,24 @@ struct ClosedView: View {
             .frame(width: model.wingWidth, alignment: .trailing)
         }
         .frame(height: model.notchHeight)
+        .onChange(of: player.title) { tickerStart = Date() }
+        .onChange(of: settings.showArtist) { tickerStart = Date() }
+    }
+
+    /// Artist on the chosen side and the title on the other; with the artist
+    /// hidden, the title runs across both wings.
+    @ViewBuilder private func wingText(_ wing: Wing) -> some View {
+        if !settings.showArtist {
+            SplitTickerSegment(side: wing == .left ? .left : .right, text: player.title,
+                               size: 11, weight: .semibold, color: model.colour,
+                               segmentWidth: model.marqueeWidth, start: tickerStart)
+        } else if (wing == .left) == (settings.artistSide == .left) {
+            MarqueeText(text: player.artist, size: 11, weight: .medium, color: model.colour,
+                        width: model.marqueeWidth)
+        } else {
+            MarqueeText(text: player.title, size: 11, weight: .semibold, color: model.colour,
+                        width: model.marqueeWidth)
+        }
     }
 }
 
@@ -167,8 +192,8 @@ struct OpenPlayerView: View {
             HStack(alignment: .center, spacing: 14) {
                 ArtworkView(size: 72, radius: 10)
                 VStack(alignment: .leading, spacing: 3) {
-                    MarqueeText(text: player.title, size: 15, weight: .semibold, color: .white, width: 280)
-                    MarqueeText(text: player.artist, size: 13, weight: .regular, color: .gray, width: 280)
+                    MarqueeText(text: player.title, size: 15, weight: .semibold, color: model.colour, width: 280)
+                    MarqueeText(text: player.artist, size: 13, weight: .regular, color: model.colour, width: 280)
                     ProgressBar()
                         .padding(.top, 6)
                 }
@@ -263,7 +288,7 @@ struct ProgressBar: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.18))
-                        Capsule().fill(NotchModel.shared.accent).frame(width: geo.size.width * fraction)
+                        Capsule().fill(NotchModel.shared.colour).frame(width: geo.size.width * fraction)
                     }
                     .frame(height: dragFraction == nil ? 4 : 6)
                     .frame(maxHeight: .infinity)
@@ -357,17 +382,15 @@ struct MarqueeText: View {
 
     @State private var start = Date()
 
-    private var textWidth: CGFloat {
-        let font = NSFont.systemFont(ofSize: size, weight: Self.nsWeight(weight))
-        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
-    }
+    private var textWidth: CGFloat { Self.measure(text, size: size, weight: weight) }
 
     var body: some View {
         let overflow = textWidth > width
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !overflow)) { context in
-            let cycle = Double(textWidth + gap) / speed + pause
-            let t = context.date.timeIntervalSince(start).truncatingRemainder(dividingBy: cycle)
-            let offset = overflow ? -CGFloat(max(0, t - pause) * speed) : 0
+            let offset = overflow
+                ? Self.scrollOffset(at: context.date, start: start, textWidth: textWidth,
+                                    gap: gap, speed: speed, pause: pause)
+                : 0
             HStack(spacing: gap) {
                 label
                 if overflow { label }
@@ -396,6 +419,20 @@ struct MarqueeText: View {
             .fixedSize()
     }
 
+    static func measure(_ text: String, size: CGFloat, weight: Font.Weight) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: size, weight: nsWeight(weight))
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    /// Leftward offset of a looping ticker: holds still for `pause`, then scrolls
+    /// one text-plus-gap length at `speed`, and repeats.
+    static func scrollOffset(at date: Date, start: Date, textWidth: CGFloat,
+                             gap: CGFloat, speed: Double, pause: Double) -> CGFloat {
+        let cycle = Double(textWidth + gap) / speed + pause
+        let t = max(0, date.timeIntervalSince(start)).truncatingRemainder(dividingBy: cycle)
+        return -CGFloat(max(0, t - pause) * speed)
+    }
+
     private static func nsWeight(_ w: Font.Weight) -> NSFont.Weight {
         switch w {
         case .bold: return .bold
@@ -404,5 +441,66 @@ struct MarqueeText: View {
         case .light: return .light
         default: return .regular
         }
+    }
+}
+
+/// One half of the song title when it spans both wings (artist hidden).
+/// The two halves are adjacent windows onto one continuous line, so letters
+/// jump straight across the camera notch instead of hiding behind it.
+/// A title that fits in one wing stays still on the left.
+struct SplitTickerSegment: View {
+    enum Side { case left, right }
+
+    let side: Side
+    let text: String
+    var size: CGFloat
+    var weight: Font.Weight
+    var color: Color
+    var segmentWidth: CGFloat
+    var start: Date
+    var speed: Double = VizorSettings.shared.scrollSpeed.pointsPerSecond
+    var pause: Double = 1.6
+    private let gap: CGFloat = 28
+
+    var body: some View {
+        let textWidth = MarqueeText.measure(text, size: size, weight: weight)
+        let overflow = textWidth > segmentWidth
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !overflow)) { context in
+            let offset = overflow
+                ? MarqueeText.scrollOffset(at: context.date, start: start, textWidth: textWidth,
+                                           gap: gap, speed: speed, pause: pause)
+                : 0
+            // The right half shows the stretch of the line just after the left half.
+            let shift: CGFloat = (overflow && side == .right) ? segmentWidth : 0
+            HStack(spacing: gap) {
+                if overflow {
+                    // Three copies always cover both halves at any point in the loop.
+                    label; label; label
+                } else if side == .left {
+                    label
+                }
+            }
+            .offset(x: offset - shift)
+            .frame(width: segmentWidth, alignment: .leading)
+        }
+        .frame(width: segmentWidth, alignment: .leading)
+        .clipped()
+        .mask(
+            // Fade only the outer edges; the inner edges meet the camera notch.
+            LinearGradient(stops: [
+                .init(color: overflow && side == .left ? .clear : .black, location: 0),
+                .init(color: .black, location: overflow && side == .left ? 0.08 : 0),
+                .init(color: .black, location: overflow && side == .right ? 0.92 : 1),
+                .init(color: overflow && side == .right ? .clear : .black, location: 1),
+            ], startPoint: .leading, endPoint: .trailing)
+        )
+    }
+
+    private var label: some View {
+        Text(text)
+            .font(.system(size: size, weight: weight))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .fixedSize()
     }
 }

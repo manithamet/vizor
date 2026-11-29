@@ -27,12 +27,36 @@ final class VizorSettings: ObservableObject {
         var label: String { rawValue.capitalized }
     }
 
+    enum ArtistSide: String, CaseIterable, Identifiable {
+        case left, right
+        var id: String { rawValue }
+        var label: String { rawValue.capitalized }
+    }
+
+    /// One colour for the song title and artist (plus visualizer and progress bar).
+    enum TextColour: String, CaseIterable, Identifiable {
+        case album, white, custom
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .album: return "Album colour"
+            case .white: return "White"
+            case .custom: return "Custom"
+            }
+        }
+    }
+
+    static let defaultCustomColourHex = "#1DB954"
+
     private let defaults = UserDefaults.standard
 
     @Published var showMenuBarIcon: Bool { didSet { defaults.set(showMenuBarIcon, forKey: "showMenuBarIcon") } }
     @Published var marqueeWidth: Double { didSet { defaults.set(marqueeWidth, forKey: "marqueeWidth") } }
     @Published var scrollSpeed: ScrollSpeed { didSet { defaults.set(scrollSpeed.rawValue, forKey: "scrollSpeed") } }
-    @Published var useAlbumColour: Bool { didSet { defaults.set(useAlbumColour, forKey: "useAlbumColour") } }
+    @Published var showArtist: Bool { didSet { defaults.set(showArtist, forKey: "showArtist") } }
+    @Published var artistSide: ArtistSide { didSet { defaults.set(artistSide.rawValue, forKey: "artistSide") } }
+    @Published var textColour: TextColour { didSet { defaults.set(textColour.rawValue, forKey: "textColour") } }
+    @Published var customColour: Color { didSet { defaults.set(Self.hex(from: customColour), forKey: "customColour") } }
     @Published var showAlbumArt: Bool { didSet { defaults.set(showAlbumArt, forKey: "showAlbumArt") } }
     @Published var showVisualizer: Bool { didSet { defaults.set(showVisualizer, forKey: "showVisualizer") } }
     @Published var hideWhenPaused: Bool { didSet { defaults.set(hideWhenPaused, forKey: "hideWhenPaused") } }
@@ -41,17 +65,46 @@ final class VizorSettings: ObservableObject {
     private init() {
         defaults.register(defaults: [
             "showMenuBarIcon": true, "marqueeWidth": 90.0, "scrollSpeed": ScrollSpeed.normal.rawValue,
-            "useAlbumColour": true, "showAlbumArt": true, "showVisualizer": true,
+            "showAlbumArt": true, "showVisualizer": true,
             "hideWhenPaused": false, "hoverDelay": HoverDelay.short.rawValue,
+            "showArtist": true, "artistSide": ArtistSide.right.rawValue,
         ])
+        // Earlier versions had a two-way "Album colour / White" setting.
+        if defaults.object(forKey: "textColour") == nil {
+            let useAlbum = defaults.object(forKey: "useAlbumColour") as? Bool ?? true
+            defaults.set((useAlbum ? TextColour.album : TextColour.white).rawValue, forKey: "textColour")
+        }
+        defaults.removeObject(forKey: "useAlbumColour")
         showMenuBarIcon = defaults.bool(forKey: "showMenuBarIcon")
         marqueeWidth = min(max(defaults.double(forKey: "marqueeWidth"), 60), 160)
         scrollSpeed = ScrollSpeed(rawValue: defaults.string(forKey: "scrollSpeed") ?? "") ?? .normal
-        useAlbumColour = defaults.bool(forKey: "useAlbumColour")
+        showArtist = defaults.bool(forKey: "showArtist")
+        artistSide = ArtistSide(rawValue: defaults.string(forKey: "artistSide") ?? "") ?? .right
+        textColour = TextColour(rawValue: defaults.string(forKey: "textColour") ?? "") ?? .album
+        customColour = Self.colour(fromHex: defaults.string(forKey: "customColour") ?? "")
+            ?? Self.colour(fromHex: Self.defaultCustomColourHex)!
         showAlbumArt = defaults.bool(forKey: "showAlbumArt")
         showVisualizer = defaults.bool(forKey: "showVisualizer")
         hideWhenPaused = defaults.bool(forKey: "hideWhenPaused")
         hoverDelay = HoverDelay(rawValue: defaults.string(forKey: "hoverDelay") ?? "") ?? .short
+    }
+
+    // MARK: - Colour storage (#RRGGBB in sRGB)
+
+    static func hex(from colour: Color) -> String {
+        let ns = NSColor(colour).usingColorSpace(.sRGB) ?? .white
+        func byte(_ c: CGFloat) -> Int { Int((min(max(c, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(ns.redComponent), byte(ns.greenComponent), byte(ns.blueComponent))
+    }
+
+    static func colour(fromHex hex: String) -> Color? {
+        var digits = hex.trimmingCharacters(in: .whitespaces)
+        if digits.hasPrefix("#") { digits.removeFirst() }
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return Color(.sRGB,
+                     red: Double((value >> 16) & 0xFF) / 255,
+                     green: Double((value >> 8) & 0xFF) / 255,
+                     blue: Double(value & 0xFF) / 255)
     }
 }
 
@@ -63,7 +116,7 @@ final class SettingsWindowController {
     func show() {
         if window == nil {
             let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 460, height: 600),
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 700),
                 styleMask: [.titled, .closable],
                 backing: .buffered, defer: false
             )
@@ -102,7 +155,26 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Notch") {
+            Section("Text") {
+                Toggle("Show artist", isOn: $settings.showArtist)
+                Picker("Artist side", selection: $settings.artistSide) {
+                    ForEach(VizorSettings.ArtistSide.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!settings.showArtist)
+                Text(settings.showArtist
+                     ? "The song title shows on the other side."
+                     : "The song title scrolls across both sides of the notch.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Picker("Text colour", selection: $settings.textColour) {
+                    ForEach(VizorSettings.TextColour.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if settings.textColour == .custom {
+                    ColorPicker("Custom colour", selection: $settings.customColour, supportsOpacity: false)
+                }
+                Text("Used for the song title and artist, the visualizer and the progress bar.")
+                    .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Scrolling text width") {
                     HStack {
                         Slider(value: $settings.marqueeWidth, in: 60...160, step: 10)
@@ -113,11 +185,9 @@ struct SettingsView: View {
                     ForEach(VizorSettings.ScrollSpeed.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                Picker("Colour", selection: $settings.useAlbumColour) {
-                    Text("Album colour").tag(true)
-                    Text("White").tag(false)
-                }
-                .pickerStyle(.segmented)
+            }
+
+            Section("Notch") {
                 Toggle("Show album art", isOn: $settings.showAlbumArt)
                 Toggle("Show visualizer", isOn: $settings.showVisualizer)
                 Toggle("Hide when paused", isOn: $settings.hideWhenPaused)
@@ -154,6 +224,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 600)
+        .frame(width: 460, height: 700)
     }
 }
