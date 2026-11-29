@@ -180,6 +180,15 @@ struct OpenPlayerView: View {
         .padding(.top, model.notchHeight + 6)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .topTrailing) {
+            // Sits in the menu-bar strip to the right of the camera notch.
+            ControlButton(symbol: "gearshape.fill", size: 12, tint: .gray, help: "Vizor Settings",
+                          box: CGSize(width: 28, height: min(model.notchHeight, 28))) {
+                SettingsWindowController.shared.show()
+            }
+            .frame(height: model.notchHeight)
+            .padding(.trailing, 16)
+        }
     }
 
     private var controls: some View {
@@ -222,6 +231,7 @@ struct ControlButton: View {
     var size: CGFloat = 15
     var tint: Color = .white
     var help: String = ""
+    var box = CGSize(width: 36, height: 32)
     let action: () -> Void
     @State private var hovering = false
 
@@ -230,7 +240,7 @@ struct ControlButton: View {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 36, height: 32)
+                .frame(width: box.width, height: box.height)
                 .background(Circle().fill(.white.opacity(hovering ? 0.12 : 0)))
                 .contentShape(Rectangle())
         }

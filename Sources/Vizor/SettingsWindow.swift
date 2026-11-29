@@ -63,7 +63,7 @@ final class SettingsWindowController {
     func show() {
         if window == nil {
             let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 460, height: 520),
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 600),
                 styleMask: [.titled, .closable],
                 backing: .buffered, defer: false
             )
@@ -96,8 +96,9 @@ struct SettingsView: View {
                         }
                     }
                 if !settings.showMenuBarIcon {
-                    Text("To get back here, open Vizor again from Applications or Spotlight.")
+                    Text("Vizor keeps running. To get back here, hover over the notch and click the gear, or open Vizor again from Spotlight or Applications.")
                         .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -141,8 +142,18 @@ struct SettingsView: View {
                 Text("Connecting enables the heart (Liked Songs) and repeat-one.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+
+            Section {
+                HStack {
+                    Text("Vizor \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Quit Vizor", role: .destructive) { NSApp.terminate(nil) }
+                        .keyboardShortcut("q", modifiers: .command)
+                }
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 520)
+        .frame(width: 460, height: 600)
     }
 }
