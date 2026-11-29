@@ -598,6 +598,8 @@ struct Media: View {
     @Default(.hideNotchOption) var hideNotchOption
     @Default(.enableSneakPeek) private var enableSneakPeek
     @Default(.sneakPeekStyles) var sneakPeekStyles
+    @Default(.showClosedNotchMarquee) var showClosedNotchMarquee
+    @Default(.closedNotchMarqueeWidth) var closedNotchMarqueeWidth
 
     @Default(.enableLyrics) var enableLyrics
 
@@ -644,6 +646,17 @@ struct Media: View {
                     "Show music live activity",
                     isOn: $coordinator.musicLiveActivityEnabled.animation()
                 )
+                Defaults.Toggle("Show scrolling title & artist", key: .showClosedNotchMarquee)
+                if showClosedNotchMarquee {
+                    Stepper(value: $closedNotchMarqueeWidth, in: 50...160, step: 10) {
+                        HStack {
+                            Text("Scrolling text width")
+                            Spacer()
+                            Text("\(Int(closedNotchMarqueeWidth)) pt")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Toggle("Show sneak peek on playback changes", isOn: $enableSneakPeek)
                 Picker("Sneak Peek Style", selection: $sneakPeekStyles) {
                     ForEach(SneakPeekStyle.allCases) { style in

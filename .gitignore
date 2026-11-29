@@ -53,3 +53,7 @@ build/
 *.xcarchive
 *.dSYM
 
+
+# Local builds
+build/
+build.log

@@ -34,6 +34,8 @@ struct ContentView: View {
     @Namespace var albumArtNamespace
 
     @Default(.useMusicVisualizer) var useMusicVisualizer
+    @Default(.showClosedNotchMarquee) var showClosedNotchMarquee
+    @Default(.closedNotchMarqueeWidth) var closedNotchMarqueeWidth
 
     @Default(.showNotHumanFace) var showNotHumanFace
 
@@ -58,6 +60,33 @@ struct ContentView: View {
         )
     }
 
+    /// Extra width added to each wing of the closed notch for the scrolling title / artist.
+    private var marqueeWingWidth: CGFloat {
+        let inlinePeek = coordinator.expandingView.show && coordinator.expandingView.type == .music
+            && Defaults[.sneakPeekStyles] == .inline
+        return (showClosedNotchMarquee && !inlinePeek) ? closedNotchMarqueeWidth : 0
+    }
+
+    private var marqueeTint: Color {
+        Defaults[.coloredSpectrogram] ? Color(nsColor: musicManager.avgColor) : .gray
+    }
+
+    @ViewBuilder
+    private func closedNotchMarquee(_ text: String) -> some View {
+        if marqueeWingWidth > 0 {
+            MarqueeText(
+                .constant(text),
+                font: .caption,
+                nsFont: .caption1,
+                textColor: marqueeTint,
+                minDuration: 1.5,
+                frameWidth: marqueeWingWidth
+            )
+            .frame(width: marqueeWingWidth, height: vm.effectiveClosedNotchHeight)
+            .transition(.opacity)
+        }
+    }
+
     private var computedChinWidth: CGFloat {
         var chinWidth: CGFloat = vm.closedNotchSize.width
 
@@ -69,7 +98,7 @@ struct ContentView: View {
             && vm.notchState == .closed && (musicManager.isPlaying || !musicManager.isPlayerIdle)
             && coordinator.musicLiveActivityEnabled && !vm.hideOnClosed
         {
-            chinWidth += (2 * max(0, vm.effectiveClosedNotchHeight - 12) + 20)
+            chinWidth += (2 * max(0, vm.effectiveClosedNotchHeight - 12) + 20) + 2 * marqueeWingWidth
         } else if !coordinator.expandingView.show && vm.notchState == .closed
             && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace]
             && !vm.hideOnClosed
@@ -401,6 +430,8 @@ struct ContentView: View {
                     height: max(0, vm.effectiveClosedNotchHeight - 12)
                 )
 
+            closedNotchMarquee(musicManager.songTitle)
+
             Rectangle()
                 .fill(.black)
                 .overlay(
@@ -447,6 +478,8 @@ struct ContentView: View {
                         : vm.closedNotchSize.width
                             + -cornerRadiusInsets.closed.top
                 )
+
+            closedNotchMarquee(musicManager.artistName)
 
             HStack {
                 if useMusicVisualizer {
