@@ -1,0 +1,340 @@
+//
+//  SpotifyPlayer.swift
+//  Vizor
+//
+//  Single source of truth for what Spotify is doing.
+//  - Spotify's own "PlaybackStateChanged" notification gives instant updates.
+//  - AppleScript reads details (artwork, position) and sends play/skip/seek.
+//  - When signed in, the Web API supplies the real repeat mode (incl. repeat-one),
+//    shuffle state and whether the song is in Liked Songs.
+//
+
+import AppKit
+import CoreImage
+import SwiftUI
+
+enum RepeatMode: String {
+    case off, context, track
+
+    var next: RepeatMode {
+        switch self {
+        case .off: return .context
+        case .context: return .track
+        case .track: return .off
+        }
+    }
+}
+
+@MainActor
+final class SpotifyPlayer: ObservableObject {
+    static let shared = SpotifyPlayer()
+    static let bundleID = "com.spotify.client"
+
+    @Published private(set) var isRunning = false
+    @Published private(set) var isPlaying = false
+    @Published private(set) var title = ""
+    @Published private(set) var artist = ""
+    @Published private(set) var album = ""
+    @Published private(set) var trackURI = ""
+    @Published private(set) var duration: Double = 0       // seconds
+    @Published private(set) var shuffle = false
+    @Published private(set) var repeatMode: RepeatMode = .off
+    @Published private(set) var isLiked: Bool?             // nil = unknown / can't like
+    @Published private(set) var artwork: NSImage?
+    @Published private(set) var accent: Color = .white
+
+    /// Position at `positionDate`; current position is extrapolated while playing.
+    private var basePosition: Double = 0
+    private var positionDate = Date()
+
+    var hasTrack: Bool { isRunning && !title.isEmpty }
+    var canLike: Bool { trackURI.hasPrefix("spotify:track:") }
+
+    func position(at date: Date = Date()) -> Double {
+        let p = isPlaying ? basePosition + date.timeIntervalSince(positionDate) : basePosition
+        return min(max(p, 0), duration > 0 ? duration : p)
+    }
+
+    private var artworkURL = ""
+    private var pollTimer: Timer?
+    private var lastWebSync = Date.distantPast
+    private var likedCheckedURI = ""
+    /// Ignore web/local readbacks for a moment after the user changes a mode,
+    /// so the button doesn't flicker back while Spotify catches up.
+    private var modeLockUntil = Date.distantPast
+
+    var isOpenProvider: () -> Bool = { false }
+
+    // MARK: - Lifecycle
+
+    func start() {
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.spotify.client.PlaybackStateChanged"),
+            object: nil, queue: .main
+        ) { [weak self] note in
+            let info = note.userInfo ?? [:]
+            Task { @MainActor in self?.apply(notification: info) }
+        }
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == SpotifyPlayer.bundleID else { return }
+            Task { @MainActor in await self?.refresh() }
+        }
+        ws.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == SpotifyPlayer.bundleID else { return }
+            Task { @MainActor in self?.clear() }
+        }
+
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.tick() }
+        }
+        Task { await refresh() }
+    }
+
+    private static var spotifyRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+
+    private func tick() async {
+        guard Self.spotifyRunning else { if isRunning { clear() }; return }
+        // Light local poll keeps position/shuffle honest; web sync more often while open.
+        await refreshLocal()
+        let webInterval: TimeInterval = isOpenProvider() ? 3 : 15
+        if Date().timeIntervalSince(lastWebSync) >= webInterval { await refreshWeb() }
+    }
+
+    func refresh() async {
+        await refreshLocal()
+        await refreshWeb()
+    }
+
+    /// Called when the notch opens so the controls are up to date.
+    func notchOpened() {
+        Task { await refresh() }
+    }
+
+    func webConnectionChanged() {
+        likedCheckedURI = ""
+        if !SpotifyWeb.shared.isConnected { isLiked = nil }
+        Task { await refreshWeb() }
+    }
+
+    private func clear() {
+        isRunning = false
+        isPlaying = false
+        title = ""; artist = ""; album = ""; trackURI = ""
+        duration = 0; basePosition = 0
+        artwork = nil; artworkURL = ""
+        isLiked = nil
+    }
+
+    // MARK: - Updates from Spotify
+
+    private func apply(notification info: [AnyHashable: Any]) {
+        let state = (info["Player State"] as? String) ?? ""
+        if state == "Stopped" {
+            Task { await refresh() }
+            return
+        }
+        isRunning = true
+        isPlaying = state == "Playing"
+        if let name = info["Name"] as? String { title = name }
+        if let a = info["Artist"] as? String { artist = a }
+        if let al = info["Album"] as? String { album = al }
+        if let ms = info["Duration"] as? Double { duration = ms / 1000 }
+        if let pos = info["Playback Position"] as? Double { basePosition = pos; positionDate = Date() }
+        if let id = info["Track ID"] as? String, id != trackURI {
+            trackURI = id
+            isLiked = nil
+        }
+        Task { await refresh() }
+    }
+
+    private func refreshLocal() async {
+        guard Self.spotifyRunning else { clear(); return }
+        let script = """
+        if application "Spotify" is running then
+            tell application "Spotify"
+                try
+                    set t to current track
+                    return {player state as string, name of t, artist of t, album of t, duration of t, player position, id of t, artwork url of t, shuffling, repeating}
+                on error
+                    return {player state as string}
+                end try
+            end tell
+        end if
+        return {}
+        """
+        guard let d = await AppleScript.run(script), d.numberOfItems >= 1 else { return }
+        isRunning = true
+        let state = d.atIndex(1)?.stringValue ?? ""
+        guard d.numberOfItems >= 10 else {
+            if state == "stopped" { isPlaying = false; title = "" }
+            return
+        }
+        isPlaying = state == "playing"
+        title = d.atIndex(2)?.stringValue ?? ""
+        artist = d.atIndex(3)?.stringValue ?? ""
+        album = d.atIndex(4)?.stringValue ?? ""
+        duration = (d.atIndex(5)?.doubleValue ?? 0) / 1000
+        basePosition = d.atIndex(6)?.doubleValue ?? 0
+        positionDate = Date()
+        let uri = d.atIndex(7)?.stringValue ?? ""
+        if uri != trackURI { trackURI = uri; isLiked = nil }
+        let art = d.atIndex(8)?.stringValue ?? ""
+        if art != artworkURL { artworkURL = art; loadArtwork(art) }
+
+        if Date() >= modeLockUntil {
+            shuffle = d.atIndex(9)?.booleanValue ?? false
+            // Without the Web API we only know on/off; keep "track" if the web said so.
+            let repeating = d.atIndex(10)?.booleanValue ?? false
+            if !SpotifyWeb.shared.isConnected {
+                repeatMode = repeating ? .context : .off
+            } else if !repeating {
+                repeatMode = .off
+            } else if repeatMode == .off {
+                repeatMode = .context
+            }
+        }
+    }
+
+    private func refreshWeb() async {
+        let web = SpotifyWeb.shared
+        guard web.isConnected, isRunning else { return }
+        lastWebSync = Date()
+
+        if let state = await web.playbackState(), Date() >= modeLockUntil {
+            if let s = state.shuffle_state { shuffle = s }
+            if let r = state.repeat_state, let mode = RepeatMode(rawValue: r) { repeatMode = mode }
+        }
+        if canLike, likedCheckedURI != trackURI || isOpenProvider() {
+            let uri = trackURI
+            if let liked = await web.isSaved(uri: uri), uri == trackURI {
+                isLiked = liked
+                likedCheckedURI = uri
+            }
+        }
+    }
+
+    private func loadArtwork(_ urlString: String) {
+        guard let url = URL(string: urlString), !urlString.isEmpty else { artwork = nil; return }
+        Task {
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = NSImage(data: data), urlString == artworkURL else { return }
+            artwork = image
+            accent = Self.accentColor(of: image)
+        }
+    }
+
+    // MARK: - Controls
+
+    func playPause() {
+        isPlaying.toggle()
+        basePosition = position(at: Date()); positionDate = Date()
+        run("playpause")
+    }
+
+    func next() { run("next track") }
+
+    func previous() { run("previous track") }
+
+    func seek(to seconds: Double) {
+        basePosition = seconds; positionDate = Date()
+        run("set player position to \(seconds)")
+    }
+
+    func toggleShuffle() {
+        let target = !shuffle
+        shuffle = target
+        modeLockUntil = Date().addingTimeInterval(3)
+        Task {
+            if SpotifyWeb.shared.isConnected, await SpotifyWeb.shared.setShuffle(target) { return }
+            _ = await AppleScript.run("tell application \"Spotify\" to set shuffling to \(target)")
+        }
+    }
+
+    /// off → repeat all → repeat one → off (like Spotify). Repeat-one needs sign-in.
+    func cycleRepeat() {
+        let web = SpotifyWeb.shared
+        let target: RepeatMode = web.isConnected ? repeatMode.next : (repeatMode == .off ? .context : .off)
+        let previous = repeatMode
+        repeatMode = target
+        modeLockUntil = Date().addingTimeInterval(3)
+        Task {
+            if web.isConnected {
+                if await web.setRepeat(target) { return }
+                repeatMode = previous
+                modeLockUntil = .distantPast
+            } else {
+                _ = await AppleScript.run("tell application \"Spotify\" to set repeating to \(target != .off)")
+            }
+        }
+    }
+
+    /// Returns false when liking isn't possible without signing in first.
+    @discardableResult
+    func toggleLike() -> Bool {
+        let web = SpotifyWeb.shared
+        guard web.isConnected else { return false }
+        guard canLike else { return true }
+        let uri = trackURI
+        let target = !(isLiked ?? false)
+        isLiked = target
+        Task {
+            if await web.setSaved(uri: uri, target) {
+                likedCheckedURI = uri
+            } else if uri == trackURI {
+                isLiked = !target
+            }
+        }
+        return true
+    }
+
+    private func run(_ command: String) {
+        Task {
+            _ = await AppleScript.run("tell application \"Spotify\" to \(command)")
+            try? await Task.sleep(for: .milliseconds(250))
+            await refreshLocal()
+        }
+    }
+
+    // MARK: - Helpers
+
+    private static func accentColor(of image: NSImage) -> Color {
+        guard let tiff = image.tiffRepresentation, let ci = CIImage(data: tiff),
+              let filter = CIFilter(name: "CIAreaAverage", parameters: [
+                  kCIInputImageKey: ci, kCIInputExtentKey: CIVector(cgRect: ci.extent),
+              ]),
+              let output = filter.outputImage
+        else { return .white }
+        var px = [UInt8](repeating: 0, count: 4)
+        CIContext().render(output, toBitmap: &px, rowBytes: 4,
+                           bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        var (r, g, b) = (Double(px[0]) / 255, Double(px[1]) / 255, Double(px[2]) / 255)
+        // Lift dark covers so the colour is visible on black.
+        let brightness = max(r, g, b)
+        if brightness < 0.6 {
+            let scale = brightness > 0.05 ? 0.6 / brightness : 1
+            r = min(1, r * scale + (brightness <= 0.05 ? 0.6 : 0))
+            g = min(1, g * scale + (brightness <= 0.05 ? 0.6 : 0))
+            b = min(1, b * scale + (brightness <= 0.05 ? 0.6 : 0))
+        }
+        return Color(red: r, green: g, blue: b)
+    }
+}
+
+/// Runs AppleScript off the main thread, one script at a time.
+enum AppleScript {
+    private static let queue = DispatchQueue(label: "vizor.applescript")
+
+    static func run(_ source: String) async -> NSAppleEventDescriptor? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                var error: NSDictionary?
+                let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+                continuation.resume(returning: error == nil ? result : nil)
+            }
+        }
+    }
+}
