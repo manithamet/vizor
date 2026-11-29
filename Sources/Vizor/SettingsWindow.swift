@@ -92,7 +92,8 @@ final class VizorSettings: ObservableObject {
     // MARK: - Colour storage (#RRGGBB in sRGB)
 
     static func hex(from colour: Color) -> String {
-        let ns = NSColor(colour).usingColorSpace(.sRGB) ?? .white
+        // Fallback must be an RGB colour: reading components of a grey one raises.
+        let ns = NSColor(colour).usingColorSpace(.sRGB) ?? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
         func byte(_ c: CGFloat) -> Int { Int((min(max(c, 0), 1) * 255).rounded()) }
         return String(format: "#%02X%02X%02X", byte(ns.redComponent), byte(ns.greenComponent), byte(ns.blueComponent))
     }
