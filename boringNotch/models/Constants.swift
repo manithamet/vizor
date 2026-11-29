@@ -122,6 +122,9 @@ extension Defaults.Keys {
     static let closeGestureEnabled = Key<Bool>("closeGestureEnabled", default: true)
     static let gestureSensitivity = Key<CGFloat>("gestureSensitivity", default: 200.0)
     
+    // MARK: Vizor
+    static let didEnableLaunchAtLoginOnce = Key<Bool>("didEnableLaunchAtLoginOnce", default: false)
+
     // MARK: Media playback
     static let showClosedNotchMarquee = Key<Bool>("showClosedNotchMarquee", default: true)
     static let closedNotchMarqueeWidth = Key<CGFloat>("closedNotchMarqueeWidth", default: 80)

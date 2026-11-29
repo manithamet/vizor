@@ -1,3 +1,13 @@
+# Vizor
+
+Vizor is a personal fork of [boring.notch](https://github.com/TheBoredTeam/boring.notch) (GPL-3.0). It adds a scrolling song title and artist to the closed notch, with its own name, icon and bundle ID. Update checks are turned off and it opens at login.
+
+Build and install: `./scripts/build-vizor.sh`
+
+Get upstream changes: `git fetch upstream && git merge upstream/main`
+
+---
+
 <h1 align="center">
   <br>
   <a href="http://theboring.name"><img src="https://framerusercontent.com/images/RFK4vs0kn8pRMuOO58JeyoemXA.png?scale-down-to=256" alt="Boring Notch" width="150"></a>
