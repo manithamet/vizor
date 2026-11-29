@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Run inside Apple's App Sandbox -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Spotify Web API and album artwork (HTTPS) -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- One-off 127.0.0.1 callback while signing in to Spotify -->
+	<key>com.apple.security.network.server</key>
+	<true/>
+	<!-- Send Apple Events (needed under the hardened runtime) ... -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+	<!-- ... but only to Spotify -->
+	<key>com.apple.security.temporary-exception.apple-events</key>
+	<array>
+		<string>com.spotify.client</string>
+	</array>
+</dict>
+</plist>

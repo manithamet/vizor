@@ -2,20 +2,26 @@
 //  App.swift
 //  Vizor — a lean Spotify player that lives in the MacBook notch.
 //
-//  Based on ideas and pieces of boring.notch by TheBoredTeam (GPL-3.0).
+//  Licensed under the GPL-3.0 (see LICENSE and README credits).
 //
 
 import AppKit
+import Combine
 import ServiceManagement
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
+    private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SpotifyPlayer.shared.start()
         NotchWindowController.shared.show()
-        setUpStatusItem()
+
+        VizorSettings.shared.$showMenuBarIcon
+            .receive(on: RunLoop.main)
+            .sink { [weak self] show in self?.setStatusItemVisible(show) }
+            .store(in: &cancellables)
 
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: "didSetUpLaunchAtLogin") {
@@ -28,29 +34,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func setUpStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
-           let image = NSImage(contentsOf: url) {
-            image.size = NSSize(width: 18, height: 18)
-            image.isTemplate = true
-            item.button?.image = image
-        } else {
-            item.button?.title = "V"
+    /// Opening Vizor again (Finder, Spotlight, Dock) shows Settings — the way back
+    /// in when the menu bar icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        SettingsWindowController.shared.show()
+        return false
+    }
+
+    // MARK: - Menu bar
+
+    private func setStatusItemVisible(_ visible: Bool) {
+        if visible, statusItem == nil {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            item.button?.image = Self.menuBarImage()
+            item.button?.setAccessibilityLabel("Vizor")
+            let menu = NSMenu()
+            menu.delegate = self
+            item.menu = menu
+            statusItem = item
+        } else if !visible, let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
         }
-        let menu = NSMenu()
-        menu.delegate = self
-        item.menu = menu
-        statusItem = item
     }
 
+    /// A vector "V" drawn at the screen's real resolution, so it's as sharp as
+    /// the system's own menu bar icons. Template so it tints for light/dark.
+    private static func menuBarImage() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            var font = NSFont.systemFont(ofSize: 15, weight: .black)
+            font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+            let text = NSAttributedString(string: "V", attributes: [.font: font, .foregroundColor: NSColor.black])
+            let size = text.size()
+            text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2 + 0.5))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    @objc private func openSettings() { SettingsWindowController.shared.show() }
     @objc private func openSetup() { SetupWindowController.shared.show() }
-
-    @objc private func toggleLaunchAtLogin() {
-        let service = SMAppService.mainApp
-        if service.status == .enabled { try? service.unregister() } else { try? service.register() }
-    }
-
     @objc private func quit() { NSApp.terminate(nil) }
 }
 
@@ -61,12 +85,11 @@ extension AppDelegate: NSMenuDelegate {
         let status = NSMenuItem(title: connected ? "Spotify connected" : "Spotify not connected", action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
-        menu.addItem(withTitle: connected ? "Spotify Account…" : "Connect Spotify…", action: #selector(openSetup), keyEquivalent: ",").target = self
+        if !connected {
+            menu.addItem(withTitle: "Connect Spotify…", action: #selector(openSetup), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
-        let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Vizor", action: #selector(quit), keyEquivalent: "q").target = self
     }

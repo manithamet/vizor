@@ -14,15 +14,67 @@ final class NotchModel: ObservableObject {
     @Published var notchWidth: CGFloat = 200
     @Published var notchHeight: CGFloat = 32
 
-    static let marqueeWidth: CGFloat = 90
     static let openWidth: CGFloat = 440
     static let openContentHeight: CGFloat = 150
+    /// Inward curve where the shape meets the top of the screen.
+    static let closedTopRadius: CGFloat = 6
+    static let openTopRadius: CGFloat = 10
 
+    private var settings: VizorSettings { .shared }
+    private var player: SpotifyPlayer { .shared }
+
+    var marqueeWidth: CGFloat { CGFloat(settings.marqueeWidth) }
     var artSize: CGFloat { max(notchHeight - 10, 14) }
-    var wingWidth: CGFloat { artSize + 8 + Self.marqueeWidth + 8 }
-    var closedSize: CGSize { CGSize(width: notchWidth + 2 * wingWidth, height: notchHeight) }
+    var leftWingWidth: CGFloat { (settings.showAlbumArt ? artSize + 8 : 0) + marqueeWidth + 16 }
+    var rightWingWidth: CGFloat { (settings.showVisualizer ? artSize + 4 : 0) + marqueeWidth + 16 }
+    /// Both wings get the wider width so the notch stays centred.
+    var wingWidth: CGFloat { max(leftWingWidth, rightWingWidth) }
+    var closedSize: CGSize {
+        CGSize(width: notchWidth + 2 * wingWidth + 2 * Self.closedTopRadius, height: notchHeight)
+    }
     var openSize: CGSize {
-        CGSize(width: max(Self.openWidth, closedSize.width), height: notchHeight + Self.openContentHeight)
+        CGSize(width: max(Self.openWidth, closedSize.width) + 2 * Self.openTopRadius,
+               height: notchHeight + Self.openContentHeight)
+    }
+
+    /// Whether the closed notch content should be shown at all.
+    var showsClosedNotch: Bool {
+        player.hasTrack && (!settings.hideWhenPaused || player.isPlaying)
+    }
+
+    /// Accent used for artist text, progress and visualizer.
+    var accent: Color { settings.useAlbumColour ? player.accent : .white }
+}
+
+/// The notch outline: square top edge that curves inward into the screen edge,
+/// and rounded bottom corners, like the MacBook's own notch.
+struct NotchShape: Shape {
+    var topRadius: CGFloat
+    var bottomRadius: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(topRadius, bottomRadius) }
+        set { topRadius = newValue.first; bottomRadius = newValue.second }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let t = min(topRadius, rect.width / 4, rect.height / 2)
+        let b = max(0, min(bottomRadius, rect.height - t, (rect.width - 2 * t) / 2))
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addQuadCurve(to: CGPoint(x: rect.minX + t, y: rect.minY + t),
+                       control: CGPoint(x: rect.minX + t, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX + t, y: rect.maxY - b))
+        p.addQuadCurve(to: CGPoint(x: rect.minX + t + b, y: rect.maxY),
+                       control: CGPoint(x: rect.minX + t, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.maxX - t - b, y: rect.maxY))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX - t, y: rect.maxY - b),
+                       control: CGPoint(x: rect.maxX - t, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.maxX - t, y: rect.minY + t))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY),
+                       control: CGPoint(x: rect.maxX - t, y: rect.minY))
+        p.closeSubpath()
+        return p
     }
 }
 
@@ -31,25 +83,27 @@ let spotifyGreen = Color(red: 0.11, green: 0.73, blue: 0.33)
 struct NotchRootView: View {
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
+    @ObservedObject var settings = VizorSettings.shared
 
     var body: some View {
         let size = model.isOpen ? model.openSize : model.closedSize
+        let topRadius = model.isOpen ? NotchModel.openTopRadius : NotchModel.closedTopRadius
         VStack(spacing: 0) {
-            if player.hasTrack || model.isOpen {
+            if model.showsClosedNotch || model.isOpen {
                 ZStack(alignment: .top) {
-                    UnevenRoundedRectangle(
-                        bottomLeadingRadius: model.isOpen ? 26 : 10,
-                        bottomTrailingRadius: model.isOpen ? 26 : 10
-                    )
-                    .fill(.black)
+                    NotchShape(topRadius: topRadius, bottomRadius: model.isOpen ? 26 : 10)
+                        .fill(.black)
 
-                    if model.isOpen {
-                        OpenPlayerView()
-                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
-                    } else {
-                        ClosedView()
-                            .transition(.opacity)
+                    Group {
+                        if model.isOpen {
+                            OpenPlayerView()
+                                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                        } else {
+                            ClosedView()
+                                .transition(.opacity)
+                        }
                     }
+                    .padding(.horizontal, topRadius)
                 }
                 .frame(width: size.width, height: size.height)
                 .shadow(color: .black.opacity(model.isOpen ? 0.45 : 0), radius: 12, y: 4)
@@ -58,7 +112,7 @@ struct NotchRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.isOpen)
-        .animation(.easeInOut(duration: 0.25), value: player.hasTrack)
+        .animation(.easeInOut(duration: 0.25), value: model.showsClosedNotch)
         .preferredColorScheme(.dark)
     }
 }
@@ -68,13 +122,16 @@ struct NotchRootView: View {
 struct ClosedView: View {
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
+    @ObservedObject var settings = VizorSettings.shared
 
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 8) {
-                ArtworkView(size: model.artSize, radius: 4)
+                if settings.showAlbumArt {
+                    ArtworkView(size: model.artSize, radius: 4)
+                }
                 MarqueeText(text: player.title, size: 11, weight: .semibold, color: .white,
-                            width: NotchModel.marqueeWidth)
+                            width: model.marqueeWidth)
             }
             .padding(.leading, 8)
             .frame(width: model.wingWidth, alignment: .leading)
@@ -82,10 +139,13 @@ struct ClosedView: View {
             Color.clear.frame(width: model.notchWidth)
 
             HStack(spacing: 8) {
-                MarqueeText(text: player.artist, size: 11, weight: .medium, color: player.accent.opacity(0.9),
-                            width: NotchModel.marqueeWidth)
-                VisualizerView(playing: player.isPlaying, color: player.accent)
-                    .frame(width: model.artSize - 4, height: model.artSize - 8)
+                MarqueeText(text: player.artist, size: 11, weight: .medium,
+                            color: settings.useAlbumColour ? model.accent.opacity(0.9) : .white.opacity(0.7),
+                            width: model.marqueeWidth)
+                if settings.showVisualizer {
+                    VisualizerView(playing: player.isPlaying, color: model.accent)
+                        .frame(width: model.artSize - 4, height: model.artSize - 8)
+                }
             }
             .padding(.trailing, 8)
             .frame(width: model.wingWidth, alignment: .trailing)
@@ -100,6 +160,7 @@ struct OpenPlayerView: View {
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var web = SpotifyWeb.shared
+    @ObservedObject var settings = VizorSettings.shared
 
     var body: some View {
         VStack(spacing: 12) {
@@ -192,7 +253,7 @@ struct ProgressBar: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.18))
-                        Capsule().fill(player.accent).frame(width: geo.size.width * fraction)
+                        Capsule().fill(NotchModel.shared.accent).frame(width: geo.size.width * fraction)
                     }
                     .frame(height: dragFraction == nil ? 4 : 6)
                     .frame(maxHeight: .infinity)
@@ -280,7 +341,7 @@ struct MarqueeText: View {
     var weight: Font.Weight
     var color: Color
     var width: CGFloat
-    var speed: Double = 28      // points per second
+    var speed: Double = VizorSettings.shared.scrollSpeed.pointsPerSecond
     var pause: Double = 1.6     // seconds at the start of each loop
     private let gap: CGFloat = 28
 

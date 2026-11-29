@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import Combine
 import SwiftUI
 
 final class NotchPanel: NSPanel {
@@ -29,6 +30,7 @@ final class NotchWindowController {
     private var monitors: [Any] = []
     private var closeWork: DispatchWorkItem?
     private var openWork: DispatchWorkItem?
+    private var cancellables = Set<AnyCancellable>()
 
     func show() {
         let panel = NotchPanel(
@@ -53,6 +55,17 @@ final class NotchWindowController {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.layout() } }
+
+        // Settings that change the notch's size need a new window frame.
+        let settings = VizorSettings.shared
+        Publishers.Merge3(
+            settings.$marqueeWidth.map { _ in () },
+            settings.$showAlbumArt.map { _ in () },
+            settings.$showVisualizer.map { _ in () }
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] in self?.layout() }
+        .store(in: &cancellables)
 
         let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
@@ -112,7 +125,7 @@ final class NotchWindowController {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
             }
         } else {
-            let inside = player.hasTrack && activeRect(open: false).contains(p)
+            let inside = model.showsClosedNotch && activeRect(open: false).contains(p)
             panel.ignoresMouseEvents = !inside
             if inside {
                 if openWork == nil {
@@ -122,7 +135,7 @@ final class NotchWindowController {
                         if self.activeRect(open: false).contains(NSEvent.mouseLocation) { self.setOpen(true) }
                     }
                     openWork = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + VizorSettings.shared.hoverDelay.seconds, execute: work)
                 }
             } else {
                 openWork?.cancel(); openWork = nil

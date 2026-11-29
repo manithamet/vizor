@@ -1,12 +1,17 @@
 #!/bin/zsh
 # Build Vizor, package it as /Applications/Vizor.app and launch it.
-#   ./build.sh            build + install + launch
-#   ./build.sh --no-install   just build dist/Vizor.app
+#   ./build.sh                build + sign + install + launch
+#   ./build.sh --no-install   just build and sign dist/Vizor.app
+#
+# Signing: uses your "Apple Development" certificate if one is in the Keychain
+# (Xcode → Settings → Accounts → Manage Certificates), otherwise a temporary
+# ad-hoc signature. Either way the app runs sandboxed with the hardened runtime.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="2.0"
+VERSION="2.1"
 APP="dist/Vizor.app"
+ENTITLEMENTS="Vizor.entitlements"
 
 swift build -c release
 BIN="$(swift build -c release --show-bin-path)/Vizor"
@@ -14,7 +19,6 @@ BIN="$(swift build -c release --show-bin-path)/Vizor"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Vizor"
-cp Resources/MenuBarIcon.png Resources/MenuBarIcon@2x.png "$APP/Contents/Resources/"
 
 # App icon (.icns) from the 1024px PNG
 ICONSET="$(mktemp -d)/AppIcon.iconset"
@@ -46,15 +50,25 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Pick a signing identity
+IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ {print $2; exit}')"
+if [[ -z "$IDENTITY" ]]; then
+  IDENTITY="-"
+  echo "⚠️  No Apple Development certificate found; using an ad-hoc signature."
+  echo "    The Keychain will ask to allow Vizor again after each rebuild."
+fi
+
 xattr -cr "$APP"
-codesign --force --deep --sign - "$APP"
+codesign --force --options runtime --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
+codesign --verify --strict --verbose=1 "$APP"
+echo "Signed with: $([[ "$IDENTITY" == "-" ]] && echo ad-hoc || echo "$IDENTITY")"
 echo "Built $APP"
 
 [[ "${1:-}" == "--no-install" ]] && exit 0
 
 osascript -e 'tell application id "com.manithamet.vizor" to quit' 2>/dev/null || true
-pkill -x Vizor 2>/dev/null || true
 sleep 1
+pkill -x Vizor 2>/dev/null || true
 rm -rf /Applications/Vizor.app
 ditto "$APP" /Applications/Vizor.app
 open /Applications/Vizor.app

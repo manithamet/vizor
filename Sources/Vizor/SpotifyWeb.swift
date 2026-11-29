@@ -26,19 +26,35 @@ final class SpotifyWeb: ObservableObject {
     ].joined(separator: " ")
 
     private enum Key {
+        /// The Client ID identifies the developer app; it isn't a secret.
         static let clientID = "spotifyClientID"
-        static let refreshToken = "spotifyRefreshToken.v2"
+        /// Keychain account for the refresh token (the only secret Vizor holds).
+        static let refreshTokenAccount = "spotify-refresh-token"
     }
 
     @Published var clientID: String = UserDefaults.standard.string(forKey: Key.clientID) ?? ""
-    @Published private(set) var isConnected = !(UserDefaults.standard.string(forKey: Key.refreshToken) ?? "").isEmpty
+    @Published private(set) var isConnected: Bool
     @Published private(set) var isConnecting = false
     @Published private(set) var message: String?
 
+    /// Kept in memory after the first read; persisted only in the Keychain.
+    private var cachedRefreshToken: String
+
+    private init() {
+        let token = Keychain.read(Key.refreshTokenAccount) ?? ""
+        cachedRefreshToken = token
+        isConnected = !token.isEmpty
+    }
+
     private var refreshToken: String {
-        get { UserDefaults.standard.string(forKey: Key.refreshToken) ?? "" }
+        get { cachedRefreshToken }
         set {
-            UserDefaults.standard.set(newValue, forKey: Key.refreshToken)
+            cachedRefreshToken = newValue
+            if newValue.isEmpty {
+                Keychain.delete(Key.refreshTokenAccount)
+            } else if !Keychain.write(newValue, account: Key.refreshTokenAccount) {
+                message = "Couldn't save the Spotify sign-in to the Keychain. You may need to connect again next launch."
+            }
             isConnected = !newValue.isEmpty
         }
     }
@@ -209,7 +225,7 @@ final class SpotifyWeb: ObservableObject {
             } else if text.contains("invalid_client") {
                 message = "Spotify didn't recognise that Client ID. Copy it again from your app's Basic Information page."
             } else if params["grant_type"] == "authorization_code" {
-                message = "Spotify rejected the sign-in (\(text.prefix(120))). Check the redirect URI matches exactly."
+                message = "Spotify rejected the sign-in. Check the redirect URI in your Spotify app matches exactly, then try again."
             }
             throw URLError(.userAuthenticationRequired)
         }
@@ -230,21 +246,22 @@ final class SpotifyWeb: ObservableObject {
     private func startListener() throws {
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.callbackPort)!)
-        params.allowLocalEndpointReuse = true
+        params.allowLocalEndpointReuse = false
         let listener = try NWListener(using: params)
         listener.newConnectionHandler = { [weak self] connection in
+            let owner = self
             connection.start(queue: .main)
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, _, _ in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8_192) { data, _, _, _ in
                 let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                Task { @MainActor in self?.handleCallback(text, connection) }
+                Task { @MainActor in owner?.handleCallback(text, connection) }
             }
         }
         listener.stateUpdateHandler = { [weak self] state in
-            if case .failed = state {
-                Task { @MainActor in
-                    self?.isConnecting = false
-                    self?.message = "Couldn't open the sign-in callback on port \(SpotifyWeb.callbackPort)."
-                }
+            guard case .failed = state else { return }
+            let owner = self
+            Task { @MainActor in
+                owner?.isConnecting = false
+                owner?.message = "Couldn't open the sign-in callback on port \(SpotifyWeb.callbackPort)."
             }
         }
         listener.start(queue: .main)
@@ -257,8 +274,10 @@ final class SpotifyWeb: ObservableObject {
     }
 
     private func handleCallback(_ request: String, _ connection: NWConnection) {
-        let target = request.split(separator: "\r\n").first?.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-        guard target.hasPrefix("/callback"),
+        // Only a single "GET /callback?..." request is accepted.
+        let requestLine = request.split(separator: "\r\n").first?.split(separator: " ") ?? []
+        let target = requestLine.count >= 2 && requestLine[0] == "GET" ? String(requestLine[1]) : ""
+        guard target.hasPrefix("/callback?"),
               let items = URLComponents(string: "http://127.0.0.1" + target)?.queryItems
         else {
             respond(connection, "404 Not Found", "Not found")

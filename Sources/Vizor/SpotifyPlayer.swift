@@ -28,7 +28,7 @@ enum RepeatMode: String {
 @MainActor
 final class SpotifyPlayer: ObservableObject {
     static let shared = SpotifyPlayer()
-    static let bundleID = "com.spotify.client"
+    nonisolated static let bundleID = "com.spotify.client"
 
     @Published private(set) var isRunning = false
     @Published private(set) var isPlaying = false
@@ -216,11 +216,31 @@ final class SpotifyPlayer: ObservableObject {
         }
     }
 
+    /// Only Spotify's image CDN, over HTTPS, images only, at most 5 MB.
+    private static func isAllowedArtworkURL(_ url: URL) -> Bool {
+        guard url.scheme == "https", let host = url.host?.lowercased() else { return false }
+        return ["scdn.co", "spotifycdn.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    private static let artworkSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 15
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
     private func loadArtwork(_ urlString: String) {
-        guard let url = URL(string: urlString), !urlString.isEmpty else { artwork = nil; return }
+        guard let url = URL(string: urlString), Self.isAllowedArtworkURL(url) else { artwork = nil; return }
         Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let image = NSImage(data: data), urlString == artworkURL else { return }
+            guard let (data, response) = try? await Self.artworkSession.data(from: url),
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  (http.mimeType ?? "").hasPrefix("image/"),
+                  data.count <= 5 * 1024 * 1024,
+                  let finalURL = http.url, Self.isAllowedArtworkURL(finalURL),
+                  let image = NSImage(data: data), urlString == artworkURL
+            else { return }
             artwork = image
             accent = Self.accentColor(of: image)
         }
