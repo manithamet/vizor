@@ -11,7 +11,10 @@ import SwiftUI
 
 class SpotifyController: MediaControllerProtocol {
     func setFavorite(_ favorite: Bool) async {
-        //Placeholder
+        guard let uri = await SpotifyCurrentTrack.uri() else { return }
+        if await SpotifyLibrary.shared.setSaved(uri: uri, saved: favorite) {
+            playbackState.isFavorite = favorite
+        }
     }
     
     // MARK: - Properties
@@ -27,7 +30,7 @@ class SpotifyController: MediaControllerProtocol {
         return true
     }
 
-    var supportsFavorite: Bool { false }
+    var supportsFavorite: Bool { SpotifyLibrary.isConnected }
 
     private var notificationTask: Task<Void, Never>?
     
@@ -126,6 +129,15 @@ class SpotifyController: MediaControllerProtocol {
             artwork: nil,
             volume: Double(volumePercentage) / 100.0
         )
+
+        if SpotifyLibrary.isConnected {
+            if let uri = await SpotifyCurrentTrack.uri(),
+               let saved = await SpotifyLibrary.shared.isSaved(uri: uri) {
+                state.isFavorite = saved
+            } else if currentTrack == playbackState.title {
+                state.isFavorite = playbackState.isFavorite
+            }
+        }
 
         if artworkURL == lastArtworkURL, let existingArtwork = self.playbackState.artwork {
             state.artwork = existingArtwork

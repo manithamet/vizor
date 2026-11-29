@@ -12,6 +12,34 @@ import Foundation
 final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     func updatePlaybackInfo() async {
         await fetchFavoriteStateIfSupported()
+        await syncSpotifyModesIfNeeded()
+    }
+
+    // MARK: - Spotify (Vizor)
+    // Spotify ignores MediaRemote shuffle/repeat commands and doesn't report
+    // those modes through Now Playing, so drive and read them via AppleScript.
+    private static let spotifyBundleID = "com.spotify.client"
+
+    private var isSpotifyActive: Bool {
+        playbackState.bundleIdentifier == Self.spotifyBundleID
+            && !NSRunningApplication.runningApplications(withBundleIdentifier: Self.spotifyBundleID).isEmpty
+    }
+
+    private func syncSpotifyModesIfNeeded() async {
+        guard isSpotifyActive else { return }
+        let script = """
+        tell application "Spotify"
+            return {shuffling, repeating}
+        end tell
+        """
+        guard let result = try? await AppleScriptHelper.execute(script),
+              let shuffling = result.atIndex(1)?.booleanValue,
+              let repeating = result.atIndex(2)?.booleanValue
+        else { return }
+        var updated = self.playbackState
+        updated.isShuffled = shuffling
+        updated.repeatMode = repeating ? .all : .off
+        self.playbackState = updated
     }
 
     // MARK: - Properties
@@ -31,6 +59,7 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     var supportsFavorite: Bool {
         let bundleID = playbackState.bundleIdentifier
         return bundleID == "com.apple.Music"
+            || (bundleID == Self.spotifyBundleID && SpotifyLibrary.isConnected)
     }
 
     func setFavorite(_ favorite: Bool) async {
@@ -48,6 +77,13 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
                 """
                 try? await AppleScriptHelper.executeVoid(script)
             }
+        } else if bundleID == Self.spotifyBundleID, let uri = await SpotifyCurrentTrack.uri() {
+            if await SpotifyLibrary.shared.setSaved(uri: uri, saved: favorite) {
+                var updated = self.playbackState
+                updated.isFavorite = favorite
+                self.playbackState = updated
+            }
+            return
         }
         
         // Update the favorite state locally and fetch updated info
@@ -148,12 +184,25 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     }
     
     func toggleShuffle() async {
+        if isSpotifyActive {
+            try? await AppleScriptHelper.executeVoid(
+                "tell application \"Spotify\" to set shuffling to not shuffling")
+            await syncSpotifyModesIfNeeded()
+            return
+        }
         // MRMediaRemoteSendCommandFunction(6, nil)
         MRMediaRemoteSetShuffleModeFunction(playbackState.isShuffled ? 1 : 3)
         playbackState.isShuffled.toggle()
     }
     
     func toggleRepeat() async {
+        if isSpotifyActive {
+            // Spotify's AppleScript only exposes on/off repeat (no repeat-one).
+            try? await AppleScriptHelper.executeVoid(
+                "tell application \"Spotify\" to set repeating to not repeating")
+            await syncSpotifyModesIfNeeded()
+            return
+        }
         // MRMediaRemoteSendCommandFunction(7, nil)
         let newRepeatMode = (playbackState.repeatMode == .off) ? 3 : (playbackState.repeatMode.rawValue - 1)
         playbackState.repeatMode = RepeatMode(rawValue: newRepeatMode) ?? .off
@@ -292,8 +341,17 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
         )
         
         newPlaybackState.volume = payload.volume ?? (diff ? self.playbackState.volume : 0.5)
+        newPlaybackState.isFavorite = diff ? self.playbackState.isFavorite : false
         
         self.playbackState = newPlaybackState
+
+        // Spotify doesn't send shuffle/repeat in Now Playing updates; read them directly.
+        if payload.shuffleMode == nil && payload.repeatMode == nil && (!diff || payload.playing != nil) {
+            await syncSpotifyModesIfNeeded()
+        }
+        if !diff && newPlaybackState.bundleIdentifier == Self.spotifyBundleID {
+            await fetchFavoriteStateIfSupported()
+        }
         
         // Fetch favorite state for supported apps asynchronously
         // await fetchFavoriteStateIfSupported()
@@ -301,6 +359,18 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     
      private func fetchFavoriteStateIfSupported() async {
          let bundleID = playbackState.bundleIdentifier
+
+         if bundleID == Self.spotifyBundleID {
+             guard SpotifyLibrary.isConnected, let uri = await SpotifyCurrentTrack.uri(),
+                   let saved = await SpotifyLibrary.shared.isSaved(uri: uri)
+             else { return }
+             if saved != self.playbackState.isFavorite {
+                 var updated = self.playbackState
+                 updated.isFavorite = saved
+                 self.playbackState = updated
+             }
+             return
+         }
         
          if bundleID == "com.apple.Music" {
              let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music")

@@ -280,6 +280,10 @@ class MusicManager: ObservableObject {
         if repeatModeChanged {
             self.repeatMode = state.repeatMode
         }
+        let canFavorite = activeController?.supportsFavorite ?? false
+        if canFavorite != self.canFavoriteTrack {
+            self.canFavoriteTrack = canFavorite
+        }
         if state.isFavorite != self.isFavoriteTrack {
             self.isFavoriteTrack = state.isFavorite
         }

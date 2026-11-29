@@ -602,6 +602,8 @@ struct Media: View {
     @Default(.closedNotchMarqueeWidth) var closedNotchMarqueeWidth
 
     @Default(.enableLyrics) var enableLyrics
+    @Default(.spotifyClientID) var spotifyClientID
+    @ObservedObject var spotify = SpotifyLibrary.shared
 
     var body: some View {
         Form {
@@ -688,6 +690,44 @@ struct Media: View {
                 }
             } header: {
                 Text("Media playback live activity")
+            }
+
+            Section {
+                TextField("Client ID", text: $spotifyClientID, prompt: Text("From your Spotify developer app"))
+                    .disabled(spotify.connected || spotify.isConnecting)
+                HStack {
+                    Text(spotify.connected ? "Connected" : (spotify.isConnecting ? "Waiting for browser sign-in…" : "Not connected"))
+                        .foregroundStyle(spotify.connected ? .green : .secondary)
+                    Spacer()
+                    if spotify.connected {
+                        Button("Disconnect") { spotify.disconnect() }
+                    } else {
+                        Button(spotify.isConnecting ? "Try again" : "Connect") { spotify.connect() }
+                            .disabled(spotifyClientID.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+                if let message = spotify.statusMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Spotify Liked Songs")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Lets the heart button save Spotify songs to Liked Songs. Needs Spotify Premium.")
+                    Text("1. Create an app at developer.spotify.com/dashboard and tick Web API.")
+                    HStack(spacing: 4) {
+                        Text("2. Add this redirect URI:")
+                        Text(SpotifyLibrary.redirectURI)
+                            .textSelection(.enabled)
+                            .monospaced()
+                    }
+                    Text("3. Under User Management, add your own Spotify account.")
+                    Text("4. Paste the app's Client ID above and click Connect.")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             
             Section {
