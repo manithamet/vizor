@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Build Vizor, package it as /Applications/Vizor.app and launch it.
 #   ./build.sh                build + sign + install + launch
-#   ./build.sh --no-install   just build and sign dist/Vizor.app
+#   ./build.sh --no-install   just build and sign (prints where the app is)
 #
 # Signing: uses your "Apple Development" certificate if one is in the Keychain
 # (Xcode → Settings → Accounts → Manage Certificates), otherwise a temporary
@@ -10,7 +10,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 VERSION="2.1"
-APP="dist/Vizor.app"
+# Assemble outside iCloud-synced folders: iCloud adds Finder attributes that
+# code signing rejects.
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/vizor-build.XXXXXX")"
+APP="$STAGE/Vizor.app"
 ENTITLEMENTS="Vizor.entitlements"
 
 swift build -c release
