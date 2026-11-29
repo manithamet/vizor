@@ -30,7 +30,7 @@ struct DynamicNotchApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Vizor", systemImage: "sparkle", isInserted: $showMenuBarIcon) {
+        MenuBarExtra("Vizor", image: "vizorMenuBar", isInserted: $showMenuBarIcon) {
             Button("Settings") {
                 DispatchQueue.main.async {
                     SettingsWindowController.shared.showWindow()
