@@ -55,7 +55,7 @@ final class VizorSettings: ObservableObject {
 
     /// What the open player is made of below the camera strip.
     enum PlayerStyle: String, CaseIterable, Identifiable {
-        case glass, frosted, black
+        case glass, black
         var id: String { rawValue }
         var label: String { rawValue.capitalized }
     }
@@ -314,7 +314,6 @@ struct AppearancePane: View {
                 Text({
                     switch settings.playerStyle {
                     case .glass: return "Apple's Liquid Glass below the camera strip: it bends and reflects your desktop, with light along its edges."
-                    case .frosted: return "A soft frosted blur of your desktop below the camera strip."
                     case .black: return "Solid black, like the closed notch."
                     }
                 }())

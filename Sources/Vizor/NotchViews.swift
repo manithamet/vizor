@@ -189,12 +189,11 @@ struct NotchRootView: View {
                         .init(color: .white.opacity(0), location: 0.78),
                         .init(color: .white.opacity(0.4), location: 1),
                     ], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                    .opacity(phase == .open && settings.playerStyle == .frosted ? 1 : 0)
+                    .opacity(phase == .open && settings.playerStyle == .glass && !NotchBackground.hasLiquidGlass ? 1 : 0)
                     .allowsHitTesting(false)
                 }
                 .offset(x: phase == .peek ? model.peekOffset : 0)
                 .scaleEffect(model.isHovering && phase == .closed && !reduceMotion ? 1.04 : 1, anchor: .top)
-                .shadow(color: .black.opacity(phase == .open ? 0.5 : 0), radius: 18, y: 8)
                 .transition(.opacity)
             }
             Spacer(minLength: 0)
@@ -827,9 +826,9 @@ struct ProgressScrubber: View {
 
 // MARK: - Glass background
 
-/// The notch's fill. Closed it's solid black, like the hardware. Open, it stays
-/// black across the camera strip and turns into frosted glass below, so your
-/// desktop shows through more towards the bottom.
+/// The notch's fill. Closed it's solid black, like the hardware. Open with the
+/// Glass style, it stays black across the camera strip and becomes Liquid Glass
+/// below, showing more of the glass towards the bottom.
 struct NotchBackground: View {
     /// `.black` when closed or hidden, otherwise the chosen player style.
     var style: VizorSettings.PlayerStyle
@@ -843,7 +842,8 @@ struct NotchBackground: View {
                     .opacity(style == .glass ? 1 : 0)
             }
             BehindWindowBlur()
-                .opacity(style == .frosted || (style == .glass && !Self.hasLiquidGlass) ? 1 : 0)
+                // Fallback before macOS 26, where native Liquid Glass isn't available.
+                .opacity(style == .glass && !Self.hasLiquidGlass ? 1 : 0)
             // Solid black across the camera strip, thinning below it so the glass
             // (and its edge light) shows more towards the bottom.
             LinearGradient(stops: style == .glass && Self.hasLiquidGlass ? [
