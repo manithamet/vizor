@@ -140,7 +140,7 @@ final class SettingsWindowController {
             w.center()
             window = w
         }
-        NSApp.activate(ignoringOtherApps: true)
+        if let window { DockPresence.track(window) }
         window?.makeKeyAndOrderFront(nil)
     }
 

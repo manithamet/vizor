@@ -18,7 +18,6 @@ final class SetupWindowController {
     private var window: NSWindow?
 
     func show() {
-        Self.installEditMenu()
         if window == nil {
             let w = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: SetupView.size.width, height: SetupView.size.height),
@@ -35,38 +34,11 @@ final class SetupWindowController {
             w.contentView = NSHostingView(rootView: SetupView())
             w.center()
         }
-        NSApp.activate(ignoringOtherApps: true)
+        if let window { DockPresence.track(window) }
         window?.makeKeyAndOrderFront(nil)
     }
 
     func close() { window?.close() }
-
-    /// Vizor has no visible menu bar, so without this ⌘V, ⌘C, ⌘X, ⌘A and undo
-    /// do nothing in text fields: macOS delivers them through Edit menu items.
-    /// The menu stays hidden; it only routes the shortcuts.
-    static func installEditMenu() {
-        let main = NSApp.mainMenu ?? NSMenu()
-        guard main.item(withTitle: "Edit") == nil else { return }
-        if main.items.isEmpty {
-            // The first item is always the application menu.
-            let appItem = NSMenuItem()
-            appItem.submenu = NSMenu(title: "Vizor")
-            main.addItem(appItem)
-        }
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
-            .keyEquivalentModifierMask = [.command, .shift]
-        edit.addItem(.separator())
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
-        editItem.submenu = edit
-        main.addItem(editItem)
-        NSApp.mainMenu = main
-    }
 }
 
 struct SetupView: View {

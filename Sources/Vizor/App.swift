@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DockPresence.installMainMenu()
         SpotifyPlayer.shared.start()
         NotchWindowController.shared.show()
 
@@ -34,10 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Opening Vizor again (Finder, Spotlight, Dock) shows Settings — the way back
-    /// in when the menu bar icon is hidden.
+    /// Opening Vizor again (Dock, Spotlight, Finder) brings back whichever Vizor
+    /// window is open (e.g. the setup guide mid-way), or else shows Settings —
+    /// also the way back in when the menu bar icon is hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        SettingsWindowController.shared.show()
+        if !DockPresence.reopen() { SettingsWindowController.shared.show() }
         return false
     }
 
