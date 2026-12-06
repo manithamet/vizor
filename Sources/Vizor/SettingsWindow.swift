@@ -119,9 +119,9 @@ final class SettingsWindowController {
         if window == nil {
             let tabs = NSTabViewController()
             tabs.tabStyle = .toolbar
-            tabs.addTabViewItem(Self.tab(GeneralPane(), label: "General", symbol: "gearshape", height: 330))
-            tabs.addTabViewItem(Self.tab(AppearancePane(), label: "Appearance", symbol: "textformat", height: 560))
-            tabs.addTabViewItem(Self.tab(SpotifyPane(), label: "Spotify", symbol: "music.note", height: 230))
+            tabs.addTabViewItem(Self.tab(GeneralPane(), label: "General", symbol: "gearshape"))
+            tabs.addTabViewItem(Self.tab(AppearancePane(), label: "Appearance", symbol: "textformat"))
+            tabs.addTabViewItem(Self.tab(SpotifyPane(), label: "Spotify", symbol: "music.note"))
 
             let w = NSWindow(contentViewController: tabs)
             w.styleMask = [.titled, .closable]
@@ -134,10 +134,15 @@ final class SettingsWindowController {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    private static func tab<V: View>(_ view: V, label: String, symbol: String, height: CGFloat) -> NSTabViewItem {
-        let host = NSHostingController(rootView: view.frame(width: paneWidth, height: height))
+    /// Each pane is as tall as its content; the window resizes to fit the
+    /// selected tab (and when a pane grows, e.g. the Custom colour row).
+    private static func tab<V: View>(_ view: V, label: String, symbol: String) -> NSTabViewItem {
+        let host = NSHostingController(rootView: view
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: paneWidth))
+        host.sizingOptions = [.preferredContentSize]
         host.title = label
-        host.preferredContentSize = NSSize(width: paneWidth, height: height)
         let item = NSTabViewItem(viewController: host)
         item.label = label
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)

@@ -29,7 +29,7 @@ final class NotchModel: ObservableObject {
     @Published var hasHardwareNotch = true
 
     static let openWidth: CGFloat = 460
-    static let openContentHeight: CGFloat = 216
+    static let openContentHeight: CGFloat = 186
     /// Inward curve where the shape meets the top of the screen.
     static let closedTopRadius: CGFloat = 6
     static let openTopRadius: CGFloat = 12
@@ -276,9 +276,6 @@ struct OpenPlayerView: View {
 
             TransportControls()
                 .padding(.top, 8)
-
-            VolumeControl()
-                .padding(.top, 10)
         }
         .padding(.horizontal, Self.horizontalPadding)
         .padding(.top, model.notchHeight + 12)
@@ -320,40 +317,100 @@ struct LikeButton: View {
 struct TransportControls: View {
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var web = SpotifyWeb.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var forwardTaps = 0
     @State private var backTaps = 0
+    /// The speaker has expanded into the volume slider.
+    @State private var volumeOpen = false
+    @State private var collapseTask: Task<Void, Never>?
 
     var body: some View {
         GlassGroup {
-            HStack(spacing: 0) {
-                ControlButton(symbol: "shuffle", size: 14,
-                              tint: player.shuffle ? spotifyGreen : .white.opacity(0.55),
-                              label: player.shuffle ? "Turn off shuffle" : "Shuffle") {
-                    player.toggleShuffle()
+            ZStack {
+                buttons
+                    .opacity(volumeOpen ? 0 : 1)
+                    .scaleEffect(volumeOpen && !reduceMotion ? 0.94 : 1)
+                    .allowsHitTesting(!volumeOpen)
+                if volumeOpen {
+                    VolumeCapsule()
+                        .transition(reduceMotion ? .opacity
+                                    : .opacity.combined(with: .scale(scale: 0.6, anchor: .trailing)))
+                        .onHover { inside in
+                            if inside { collapseTask?.cancel() } else { scheduleCollapse() }
+                        }
                 }
-                Spacer()
-                ControlButton(symbol: "backward.fill", size: 18, label: "Previous") {
-                    backTaps += 1
-                    player.previous()
-                }
-                .symbolEffect(.bounce, value: backTaps)
-                Spacer()
-                PlayPauseButton()
-                Spacer()
-                ControlButton(symbol: "forward.fill", size: 18, label: "Next") {
-                    forwardTaps += 1
-                    player.next()
-                }
-                .symbolEffect(.bounce, value: forwardTaps)
-                Spacer()
-                ControlButton(symbol: player.repeatMode == .track ? "repeat.1" : "repeat", size: 14,
-                              tint: player.repeatMode == .off ? .white.opacity(0.55) : spotifyGreen,
-                              label: repeatLabel) {
-                    player.cycleRepeat()
-                }
-                .contentTransition(.symbolEffect(.replace))
             }
-            .padding(.horizontal, 6)
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.8),
+                   value: volumeOpen)
+        .onDisappear { collapseTask?.cancel() }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 0) {
+            ControlButton(symbol: "shuffle", size: 14,
+                          tint: player.shuffle ? spotifyGreen : .white.opacity(0.55),
+                          label: player.shuffle ? "Turn off shuffle" : "Shuffle") {
+                player.toggleShuffle()
+            }
+            Spacer()
+            ControlButton(symbol: "backward.fill", size: 18, label: "Previous") {
+                backTaps += 1
+                player.previous()
+            }
+            .symbolEffect(.bounce, value: backTaps)
+            Spacer()
+            PlayPauseButton()
+            Spacer()
+            ControlButton(symbol: "forward.fill", size: 18, label: "Next") {
+                forwardTaps += 1
+                player.next()
+            }
+            .symbolEffect(.bounce, value: forwardTaps)
+            Spacer()
+            ControlButton(symbol: player.repeatMode == .track ? "repeat.1" : "repeat", size: 14,
+                          tint: player.repeatMode == .off ? .white.opacity(0.55) : spotifyGreen,
+                          label: repeatLabel) {
+                player.cycleRepeat()
+            }
+            .contentTransition(.symbolEffect(.replace))
+            Spacer()
+            speakerButton
+        }
+        .padding(.horizontal, 6)
+    }
+
+    /// Tap mutes; pointing at it opens the volume slider.
+    private var speakerButton: some View {
+        ControlButton(symbol: VolumeCapsule.symbol(for: player.volume / 100), size: 14,
+                      tint: .white.opacity(0.55), label: "Volume") {
+            player.toggleMute()
+        }
+        .contentTransition(.symbolEffect(.replace))
+        .onHover { if $0 { openVolume() } }
+        .accessibilityValue("\(Int(player.volume)) percent")
+        .accessibilityHint("Tap to mute. Point at it to show the volume slider.")
+        .accessibilityAdjustableAction { direction in
+            player.setVolume(player.volume + (direction == .increment ? 10 : -10))
+        }
+    }
+
+    private func openVolume() {
+        volumeOpen = true
+        // Closes on its own unless the pointer moves onto the slider.
+        scheduleCollapse()
+    }
+
+    private func scheduleCollapse() {
+        collapseTask?.cancel()
+        collapseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled else { return }
+            if NSEvent.pressedMouseButtons != 0 {
+                scheduleCollapse()      // still dragging the bar; check again shortly
+                return
+            }
+            volumeOpen = false
         }
     }
 
@@ -362,6 +419,75 @@ struct TransportControls: View {
         case .off: return "Repeat"
         case .context: return web.isConnected ? "Repeat one" : "Turn off repeat (connect Spotify for repeat one)"
         case .track: return "Turn off repeat"
+        }
+    }
+}
+
+/// The volume slider the speaker button expands into: a glass capsule spanning
+/// the controls row, in neutral white so it never looks like song progress.
+struct VolumeCapsule: View {
+    @ObservedObject var player = SpotifyPlayer.shared
+    @State private var dragLevel: Double?
+
+    private var level: Double { dragLevel ?? player.volume / 100 }
+
+    static func symbol(for level: Double) -> String {
+        switch level {
+        case ...0: return "speaker.slash.fill"
+        case ..<0.34: return "speaker.wave.1.fill"
+        case ..<0.67: return "speaker.wave.2.fill"
+        default: return "speaker.wave.3.fill"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { player.toggleMute() } label: {
+                Image(systemName: Self.symbol(for: level))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 24, height: 24, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            .help(level > 0 ? "Mute" : "Unmute")
+            .accessibilityLabel(level > 0 ? "Mute" : "Unmute")
+
+            SlimBar(fraction: level, colour: .white, active: true,
+                    onChange: { f in
+                        dragLevel = f
+                        player.setVolume(f * 100)
+                    },
+                    onEnd: { f in
+                        player.setVolume(f * 100)
+                        dragLevel = nil
+                    })
+                .accessibilityRepresentation {
+                    Slider(value: Binding(get: { player.volume }, set: { player.setVolume($0) }),
+                           in: 0...100) { Text("Volume") }
+                }
+
+            Text("\(Int((level * 100).rounded()))%")
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.6))
+                .frame(width: 34, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
+        .modifier(GlassCapsule())
+    }
+}
+
+/// Liquid Glass capsule where available, a soft translucent one otherwise.
+struct GlassCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.tint(.white.opacity(0.08)).interactive(), in: Capsule())
+        } else {
+            content.background(Capsule().fill(.white.opacity(0.12)))
         }
     }
 }
@@ -524,56 +650,6 @@ struct ProgressScrubber: View {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let s = Int(seconds)
         return String(format: "%d:%02d", s / 60, s % 60)
-    }
-}
-
-struct VolumeControl: View {
-    @ObservedObject var player = SpotifyPlayer.shared
-    @ObservedObject var model = NotchModel.shared
-    @State private var dragLevel: Double?
-    @State private var hovering = false
-
-    private var level: Double { dragLevel ?? player.volume / 100 }
-
-    private var symbol: String {
-        switch level {
-        case ...0: return "speaker.slash.fill"
-        case ..<0.34: return "speaker.wave.1.fill"
-        case ..<0.67: return "speaker.wave.2.fill"
-        default: return "speaker.wave.3.fill"
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Button { player.toggleMute() } label: {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 22, height: 20, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableButtonStyle())
-            .help(level > 0 ? "Mute" : "Unmute")
-            .accessibilityLabel(level > 0 ? "Mute" : "Unmute")
-
-            SlimBar(fraction: level, colour: model.colour,
-                    active: hovering || dragLevel != nil,
-                    onChange: { f in
-                        dragLevel = f
-                        player.setVolume(f * 100)
-                    },
-                    onEnd: { f in
-                        player.setVolume(f * 100)
-                        dragLevel = nil
-                    })
-                .onHover { hovering = $0 }
-                .accessibilityRepresentation {
-                    Slider(value: Binding(get: { player.volume }, set: { player.setVolume($0) }),
-                           in: 0...100) { Text("Volume") }
-                }
-        }
     }
 }
 
