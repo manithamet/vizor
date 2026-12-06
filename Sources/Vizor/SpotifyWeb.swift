@@ -13,13 +13,73 @@ import CryptoKit
 import Foundation
 import Network
 
+/// Things that can stop the Spotify connection, each with its own fix in the
+/// setup wizard.
+enum ConnectionIssue: Equatable {
+    case invalidClientID      // Spotify doesn't know this Client ID
+    case signInMismatch       // the browser reply didn't match this sign-in
+    case denied               // the user chose not to allow Vizor
+    case userNotRegistered    // account not added under User Management
+    case premiumRequired      // Spotify Premium needed (app owner / user)
+    case forbidden            // some other "not allowed" from Spotify
+    case portBusy             // couldn't listen for the sign-in reply
+    case timedOut             // no reply within 5 minutes
+    case expired              // saved sign-in no longer valid
+    case keychain             // couldn't save the sign-in
+    case tokenFailed          // sign-in reply couldn't be turned into a token
+    case network              // couldn't reach Spotify
+
+    var text: String {
+        switch self {
+        case .invalidClientID: return "Spotify didn't recognise that Client ID. Copy it again from your app's Basic Information page."
+        case .signInMismatch: return "That sign-in didn't match. Close the browser tab and connect again."
+        case .denied: return "Spotify access wasn't allowed. Connect again and choose Agree to continue."
+        case .userNotRegistered: return "Spotify needs your account added to your app's User Management list."
+        case .premiumRequired: return "Spotify only allows this with an active Premium subscription."
+        case .forbidden: return "Spotify refused access. Check your app's settings in the Spotify dashboard."
+        case .portBusy: return "Couldn't listen for the sign-in reply on port \(SpotifyWeb.callbackPort). Quit other copies of Vizor and try again."
+        case .timedOut: return "Sign-in timed out. Connect again when you're ready."
+        case .expired: return "Your Spotify sign-in expired. Connect again."
+        case .keychain: return "Couldn't save the sign-in to the Keychain. You may need to connect again next launch."
+        case .tokenFailed: return "Spotify rejected the sign-in. Check the redirect URI in your Spotify app matches exactly."
+        case .network: return "Couldn't reach Spotify. Check your internet connection and try again."
+        }
+    }
+}
+
 @MainActor
 final class SpotifyWeb: ObservableObject {
     static let shared = SpotifyWeb()
 
-    static let callbackPort: UInt16 = 43821
-    static let redirectURI = "http://127.0.0.1:\(callbackPort)/callback"
+    nonisolated static let callbackPort: UInt16 = 43821
+    nonisolated static let redirectURI = "http://127.0.0.1:\(callbackPort)/callback"
     static let dashboardURL = URL(string: "https://developer.spotify.com/dashboard")!
+    static let createAppURL = URL(string: "https://developer.spotify.com/dashboard/create")!
+
+    /// The User Management page of the user's own Spotify app.
+    var userManagementURL: URL {
+        guard Self.isClientIDFormatValid(clientID),
+              let url = URL(string: "https://developer.spotify.com/dashboard/\(clientID)/users")
+        else { return Self.dashboardURL }
+        return url
+    }
+
+    /// Spotify Client IDs are 32 hexadecimal characters.
+    nonisolated static func isClientIDFormatValid(_ value: String) -> Bool {
+        let id = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return id.count == 32 && id.allSatisfy(\.isHexDigit)
+    }
+
+    /// Reads Spotify's 403 reply to tell "add yourself in the dashboard" apart
+    /// from "Premium required".
+    nonisolated static func classifyForbidden(_ body: String) -> ConnectionIssue {
+        let text = body.lowercased()
+        if text.contains("not registered") || text.contains("user may not be registered") {
+            return .userNotRegistered
+        }
+        if text.contains("premium") { return .premiumRequired }
+        return .forbidden
+    }
     private static let scopes = [
         "user-library-read", "user-library-modify",
         "user-read-playback-state", "user-modify-playback-state",
@@ -35,7 +95,12 @@ final class SpotifyWeb: ObservableObject {
     @Published var clientID: String = UserDefaults.standard.string(forKey: Key.clientID) ?? ""
     @Published private(set) var isConnected: Bool
     @Published private(set) var isConnecting = false
-    @Published private(set) var message: String?
+    /// When the current browser sign-in started (for "still waiting?" hints).
+    @Published private(set) var connectStartedAt: Date?
+    /// Checking access right after signing in.
+    @Published private(set) var isChecking = false
+    @Published private(set) var issue: ConnectionIssue?
+    var message: String? { issue?.text }
 
     /// Kept in memory after the first read; persisted only in the Keychain.
     private var cachedRefreshToken: String
@@ -53,7 +118,7 @@ final class SpotifyWeb: ObservableObject {
             if newValue.isEmpty {
                 Keychain.delete(Key.refreshTokenAccount)
             } else if !Keychain.write(newValue, account: Key.refreshTokenAccount) {
-                message = "Couldn't save the Spotify sign-in to the Keychain. You may need to connect again next launch."
+                issue = .keychain
             }
             isConnected = !newValue.isEmpty
         }
@@ -69,8 +134,9 @@ final class SpotifyWeb: ObservableObject {
 
     func connect() {
         let id = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty else { message = "Paste your Client ID first."; return }
+        guard Self.isClientIDFormatValid(id) else { issue = .invalidClientID; return }
         clientID = id
+        issue = nil
         UserDefaults.standard.set(id, forKey: Key.clientID)
         stopListener()
 
@@ -81,7 +147,7 @@ final class SpotifyWeb: ObservableObject {
         do {
             try startListener()
         } catch {
-            message = "Couldn't open the sign-in callback (port \(Self.callbackPort) may be in use). Quit other copies of Vizor and try again."
+            issue = .portBusy
             return
         }
 
@@ -97,26 +163,60 @@ final class SpotifyWeb: ObservableObject {
             .init(name: "show_dialog", value: "true"),
         ]
         isConnecting = true
-        message = "Approve Vizor in the browser window that just opened…"
+        let started = Date()
+        connectStartedAt = started
         NSWorkspace.shared.open(url.url!)
 
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(300))
-            guard let self, self.isConnecting else { return }
+            guard let self, self.isConnecting, self.connectStartedAt == started else { return }
             self.stopListener()
             self.isConnecting = false
-            self.message = "Sign-in timed out. Click Connect to try again."
+            self.connectStartedAt = nil
+            self.issue = .timedOut
         }
     }
 
-    func disconnect() {
+    /// Stops waiting for a browser sign-in.
+    func cancelConnect() {
         stopListener()
+        isConnecting = false
+        connectStartedAt = nil
+    }
+
+    func disconnect() {
+        cancelConnect()
         refreshToken = ""
         accessToken = nil
         accessTokenExpiry = .distantPast
-        isConnecting = false
-        message = nil
+        issue = nil
         SpotifyPlayer.shared.webConnectionChanged()
+    }
+
+    /// One test call after signing in, so problems show up in setup rather than
+    /// later when the heart is pressed. Returns nil when everything works.
+    @discardableResult
+    func checkAccess() async -> ConnectionIssue? {
+        guard isConnected else { return nil }
+        isChecking = true
+        defer { isChecking = false }
+        var found: ConnectionIssue?
+        do {
+            var req = URLRequest(url: URL(string: "https://api.spotify.com/v1/me/player")!)
+            req.timeoutInterval = 10
+            req.setValue("Bearer \(try await token(forceRefresh: false))", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: req)
+            switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 200..<300: found = nil
+            case 401: found = .expired
+            case 403: found = Self.classifyForbidden(String(data: data, encoding: .utf8) ?? "")
+            default: found = .network
+            }
+        } catch {
+            found = isConnected ? .network : (issue ?? .expired)
+        }
+        issue = found
+        return found
     }
 
     // MARK: - Library & player
@@ -176,7 +276,7 @@ final class SpotifyWeb: ObservableObject {
             case 401 where attempt == 0:
                 continue
             case 403:
-                message = "Spotify said no (403). In the Spotify dashboard, open your app → User Management and add your Spotify account's email, and check your Premium is active."
+                issue = Self.classifyForbidden(String(data: data, encoding: .utf8) ?? "")
             case 429:
                 let wait = Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 30
                 rateLimitedUntil = Date().addingTimeInterval(wait)
@@ -220,12 +320,12 @@ final class SpotifyWeb: ObservableObject {
             let text = String(data: data, encoding: .utf8) ?? ""
             if params["grant_type"] == "refresh_token", text.contains("invalid_grant") {
                 refreshToken = ""
-                message = "Your Spotify sign-in expired. Click Connect again."
+                issue = .expired
                 SpotifyPlayer.shared.webConnectionChanged()
             } else if text.contains("invalid_client") {
-                message = "Spotify didn't recognise that Client ID. Copy it again from your app's Basic Information page."
+                issue = .invalidClientID
             } else if params["grant_type"] == "authorization_code" {
-                message = "Spotify rejected the sign-in. Check the redirect URI in your Spotify app matches exactly, then try again."
+                issue = .tokenFailed
             }
             throw URLError(.userAuthenticationRequired)
         }
@@ -261,7 +361,8 @@ final class SpotifyWeb: ObservableObject {
             let owner = self
             Task { @MainActor in
                 owner?.isConnecting = false
-                owner?.message = "Couldn't open the sign-in callback on port \(SpotifyWeb.callbackPort)."
+                owner?.connectStartedAt = nil
+                owner?.issue = .portBusy
             }
         }
         listener.start(queue: .main)
@@ -287,22 +388,25 @@ final class SpotifyWeb: ObservableObject {
 
         stopListener()
         isConnecting = false
+        connectStartedAt = nil
         guard value("state") == pendingState, let verifier = pendingVerifier else {
-            respond(connection, "400 Bad Request", page("That sign-in didn't match. Close this tab and click Connect in Vizor again."))
-            message = "Sign-in didn't match. Try again."
+            respond(connection, "400 Bad Request", page("That sign-in didn't match. Close this tab and connect again in Vizor."))
+            issue = .signInMismatch
             return
         }
         guard let code = value("code") else {
             respond(connection, "200 OK", page("Vizor wasn't given access. You can close this tab."))
-            message = "Access wasn't granted (\(value("error") ?? "cancelled"))."
+            issue = .denied
             return
         }
-        respond(connection, "200 OK", page("✓ Vizor is connected to Spotify. You can close this tab."))
+        respond(connection, "200 OK", page("✓ Vizor is connected to Spotify. You can close this tab and go back to Vizor."))
         pendingState = nil
         pendingVerifier = nil
-        message = "Finishing sign-in…"
+        // Bring the setup window back from the browser.
+        NSApp.activate(ignoringOtherApps: true)
 
         Task {
+            isChecking = true
             do {
                 try await tokenRequest([
                     "grant_type": "authorization_code",
@@ -311,11 +415,16 @@ final class SpotifyWeb: ObservableObject {
                     "client_id": clientID,
                     "code_verifier": verifier,
                 ])
-                message = isConnected ? nil : "Spotify didn't return a sign-in token. Try again."
-                SpotifyPlayer.shared.webConnectionChanged()
+                if isConnected {
+                    SpotifyPlayer.shared.webConnectionChanged()
+                    await checkAccess()
+                } else {
+                    issue = .tokenFailed
+                }
             } catch {
-                if message == "Finishing sign-in…" { message = "Couldn't finish signing in. Try again." }
+                if issue == nil { issue = (error as? URLError)?.code == .userAuthenticationRequired ? .tokenFailed : .network }
             }
+            isChecking = false
         }
     }
 
