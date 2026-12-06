@@ -33,6 +33,13 @@ final class VizorSettings: ObservableObject {
         var label: String { rawValue.capitalized }
     }
 
+    /// Which top corner of the open player holds the volume; the gear takes the other.
+    enum VolumeSide: String, CaseIterable, Identifiable {
+        case left, right
+        var id: String { rawValue }
+        var label: String { rawValue.capitalized }
+    }
+
     /// One colour for the song title and artist (plus visualizer and progress bar).
     enum TextColour: String, CaseIterable, Identifiable {
         case album, white, custom
@@ -61,6 +68,7 @@ final class VizorSettings: ObservableObject {
     @Published var showVisualizer: Bool { didSet { defaults.set(showVisualizer, forKey: "showVisualizer") } }
     @Published var hideWhenPaused: Bool { didSet { defaults.set(hideWhenPaused, forKey: "hideWhenPaused") } }
     @Published var hoverDelay: HoverDelay { didSet { defaults.set(hoverDelay.rawValue, forKey: "hoverDelay") } }
+    @Published var volumeSide: VolumeSide { didSet { defaults.set(volumeSide.rawValue, forKey: "volumeSide") } }
 
     private init() {
         defaults.register(defaults: [
@@ -68,6 +76,7 @@ final class VizorSettings: ObservableObject {
             "showAlbumArt": true, "showVisualizer": true,
             "hideWhenPaused": false, "hoverDelay": HoverDelay.short.rawValue,
             "showArtist": true, "artistSide": ArtistSide.right.rawValue,
+            "volumeSide": VolumeSide.right.rawValue,
         ])
         // Earlier versions had a two-way "Album colour / White" setting.
         if defaults.object(forKey: "textColour") == nil {
@@ -87,6 +96,7 @@ final class VizorSettings: ObservableObject {
         showVisualizer = defaults.bool(forKey: "showVisualizer")
         hideWhenPaused = defaults.bool(forKey: "hideWhenPaused")
         hoverDelay = HoverDelay(rawValue: defaults.string(forKey: "hoverDelay") ?? "") ?? .short
+        volumeSide = VolumeSide(rawValue: defaults.string(forKey: "volumeSide") ?? "") ?? .right
     }
 
     // MARK: - Colour storage (#RRGGBB in sRGB)
@@ -169,7 +179,7 @@ struct GeneralPane: View {
                             openAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
-                Toggle("Show V in menu bar", isOn: $settings.showMenuBarIcon)
+                Toggle("Show icon in menu bar", isOn: $settings.showMenuBarIcon)
                 if !settings.showMenuBarIcon {
                     Text("Vizor keeps running. To get back here, open the player and click the gear, or open Vizor again from Spotlight or Applications.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -183,6 +193,9 @@ struct GeneralPane: View {
                 }
                 .pickerStyle(.segmented)
                 Toggle("Hide when paused", isOn: $settings.hideWhenPaused)
+                Text("When the notch is hidden, point at it and a play button peeks out.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section {
@@ -235,7 +248,7 @@ struct AppearancePane: View {
                 if settings.textColour == .custom {
                     ColorPicker("Custom colour", selection: $settings.customColour, supportsOpacity: false)
                 }
-                Text("Used for the song title and artist, the visualizer, and the progress and volume bars.")
+                Text("Used for the song title and artist, the visualizer, and the progress bar.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -243,6 +256,15 @@ struct AppearancePane: View {
             Section("Notch") {
                 Toggle("Show album art", isOn: $settings.showAlbumArt)
                 Toggle("Show visualizer", isOn: $settings.showVisualizer)
+            }
+
+            Section("Player") {
+                Picker("Volume side", selection: $settings.volumeSide) {
+                    ForEach(VizorSettings.VolumeSide.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text("The Settings gear goes in the other top corner.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

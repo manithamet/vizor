@@ -30,6 +30,11 @@ final class NotchWindowController {
     private var monitors: [Any] = []
     private var closeWork: DispatchWorkItem?
     private var openWork: DispatchWorkItem?
+    /// Set by `dismiss()`: the pointer is still over the notch, so don't reopen
+    /// until it has moved off.
+    private var suppressReopen = false
+    /// Slides the peek bump back in after the pointer leaves.
+    private var peekHideWork: DispatchWorkItem?
     private var cancellables = Set<AnyCancellable>()
 
     func show() {
@@ -67,6 +72,16 @@ final class NotchWindowController {
         .sink { [weak self] in self?.layout() }
         .store(in: &cancellables)
 
+        // Once the strip is showing again (music resumed elsewhere), drop any
+        // leftover peek so it doesn't pop out on the next pause.
+        player.$isPlaying.combineLatest(player.$title)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.model.showsClosedNotch, self.model.peekSide != nil else { return }
+                self.hidePeek()
+            }
+            .store(in: &cancellables)
+
         let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
             Task { @MainActor in self?.mouseMoved() }
@@ -103,11 +118,18 @@ final class NotchWindowController {
 
     /// The visible shape in screen coordinates.
     private func activeRect(open: Bool) -> CGRect {
+        topRect(open ? model.openSize : model.closedSize)
+    }
+
+    private func topRect(_ size: CGSize, offset: CGFloat = 0) -> CGRect {
         guard let screen else { return .zero }
-        let size = open ? model.openSize : model.closedSize
-        return CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
+        return CGRect(x: screen.frame.midX + offset - size.width / 2, y: screen.frame.maxY - size.height,
                       width: size.width, height: size.height)
     }
+
+    /// The camera housing (or where it would be), a little wider so the edges count.
+    private var cameraRect: CGRect { topRect(model.restingSize).insetBy(dx: -6, dy: 0) }
+    private var peekRect: CGRect { topRect(model.peekSize, offset: model.peekOffset) }
 
     // MARK: - Hover
 
@@ -132,8 +154,16 @@ final class NotchWindowController {
                 closeWork = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
             }
+        } else if !model.showsClosedNotch {
+            restingMoved(p)
         } else {
-            let inside = model.showsClosedNotch && activeRect(open: false).contains(p)
+            if model.peekSide != nil { hidePeek() }
+            let over = activeRect(open: false).contains(p)
+            if suppressReopen {
+                if over { return }
+                suppressReopen = false
+            }
+            let inside = model.showsClosedNotch && over
             panel.ignoresMouseEvents = !inside
             if model.isHovering != inside { model.isHovering = inside }
             if inside {
@@ -152,9 +182,84 @@ final class NotchWindowController {
         }
     }
 
+    /// The notch is hidden behind the camera (paused with Hide when paused, or
+    /// no music). Pointing there makes a play bump peek out on that side.
+    private func restingMoved(_ p: CGPoint) {
+        guard let panel else { return }
+        if model.isHovering { model.isHovering = false }
+        let peeking = model.peekSide != nil
+        let over = cameraRect.contains(p) || (peeking && peekRect.contains(p))
+
+        if suppressReopen {
+            if over { panel.ignoresMouseEvents = true; return }
+            suppressReopen = false
+        }
+        // Only the bump itself takes clicks.
+        panel.ignoresMouseEvents = !(peeking && peekRect.contains(p))
+
+        if over {
+            peekHideWork?.cancel(); peekHideWork = nil
+            if !peeking, openWork == nil {
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.openWork = nil
+                    let mouse = NSEvent.mouseLocation
+                    guard !self.model.isOpen, !self.model.showsClosedNotch,
+                          self.cameraRect.contains(mouse), let screen = self.screen else { return }
+                    self.model.peekSide = mouse.x < screen.frame.midX ? .left : .right
+                    self.panel?.ignoresMouseEvents = !self.peekRect.contains(mouse)
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                }
+                openWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + VizorSettings.shared.hoverDelay.seconds, execute: work)
+            }
+            // The bump stays a bump: Vizor keeps out of the way until asked.
+            // Click ▶ to resume; the full player is then a hover away as usual.
+        } else {
+            openWork?.cancel(); openWork = nil
+            if peeking, peekHideWork == nil {
+                let work = DispatchWorkItem { [weak self] in self?.hidePeek() }
+                peekHideWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+            }
+        }
+    }
+
+    private func hidePeek() {
+        peekHideWork?.cancel(); peekHideWork = nil
+        if model.peekSide != nil { model.peekSide = nil }
+        if !model.isOpen { panel?.ignoresMouseEvents = true }
+    }
+
+    /// The bump was clicked: resume, or open Spotify and play. The bump slides
+    /// away and nothing reopens until the pointer has left the notch.
+    func peekActivated(_ kind: NotchModel.PeekKind) {
+        openWork?.cancel(); openWork = nil
+        hidePeek()
+        suppressReopen = true
+        switch kind {
+        case .resume: player.resume()
+        case .launch: player.launchAndPlay()
+        }
+    }
+
+    /// Closes the player right away (no linger), e.g. when it opens a window
+    /// that it would otherwise cover. It stays closed until the pointer leaves.
+    func dismiss() {
+        closeWork?.cancel(); closeWork = nil
+        openWork?.cancel(); openWork = nil
+        hidePeek()
+        suppressReopen = true
+        setOpen(false)
+    }
+
     private func setOpen(_ open: Bool) {
         closeWork = nil
         guard model.isOpen != open else { return }
+        if open {
+            peekHideWork?.cancel(); peekHideWork = nil
+            model.peekSide = nil
+        }
         model.isHovering = false
         model.isOpen = open
         panel?.ignoresMouseEvents = !open

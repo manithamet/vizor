@@ -58,15 +58,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A vector "V" drawn at the screen's real resolution, so it's as sharp as
-    /// the system's own menu bar icons. Template so it tints for light/dark.
+    /// The Vizor mark: 11 rounded bars hanging from a flat top, their lengths
+    /// tracing the visor (lenses either side of a nose dip). Same proportions as
+    /// the app icon. Drawn as vectors at the screen's real resolution so it's as
+    /// sharp as the system's own menu bar icons; template so it tints for light/dark.
     private static func menuBarImage() -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
-            var font = NSFont.systemFont(ofSize: 15, weight: .black)
-            font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
-            let text = NSAttributedString(string: "V", attributes: [.font: font, .foregroundColor: NSColor.black])
-            let size = text.size()
-            text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2 + 0.5))
+        let barHeights: [CGFloat] = [6.0, 8.6, 10, 9.6, 6.8, 4.6, 6.8, 9.6, 10, 8.6, 6.0]
+        let markWidth: CGFloat = 22, markHeight: CGFloat = 10, barWidth: CGFloat = 1.36
+        let gap = (markWidth - CGFloat(barHeights.count) * barWidth) / CGFloat(barHeights.count - 1)
+        let image = NSImage(size: NSSize(width: markWidth, height: 18), flipped: true) { rect in
+            let top = (rect.height - markHeight) / 2
+            NSColor.black.setFill()
+            for (i, height) in barHeights.enumerated() {
+                let bar = NSRect(x: CGFloat(i) * (barWidth + gap), y: top, width: barWidth, height: height)
+                NSBezierPath(roundedRect: bar, xRadius: barWidth / 2, yRadius: barWidth / 2).fill()
+            }
             return true
         }
         image.isTemplate = true

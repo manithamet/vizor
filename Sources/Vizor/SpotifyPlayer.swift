@@ -264,6 +264,37 @@ final class SpotifyPlayer: ObservableObject {
         run("playpause")
     }
 
+    /// Plays (never pauses), for the ▶ peek.
+    func resume() {
+        guard !isPlaying else { return }
+        isPlaying = true
+        positionDate = Date()
+        run("play")
+    }
+
+    /// For the ▶? peek: opens Spotify without bringing it forward, then plays
+    /// whatever it last had loaded. Spotify takes a few seconds to accept
+    /// commands after launching, so this retries until it's playing.
+    func launchAndPlay() {
+        if hasTrack { resume(); return }
+        Task {
+            if !Self.spotifyRunning {
+                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.bundleID) else { return }
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = false
+                _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
+            }
+            for _ in 0..<15 {
+                if Self.spotifyRunning {
+                    _ = await AppleScript.run("tell application \"Spotify\" to play")
+                    await refreshLocal()
+                    if isPlaying { return }
+                }
+                try? await Task.sleep(for: .milliseconds(700))
+            }
+        }
+    }
+
     func next() { run("next track") }
 
     func previous() { run("previous track") }

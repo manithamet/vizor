@@ -55,6 +55,28 @@ final class NotchModel: ObservableObject {
     /// Tucked exactly behind the camera housing, so it's invisible.
     var restingSize: CGSize { CGSize(width: notchWidth, height: notchHeight) }
 
+    // MARK: Peek (the hidden notch reaching out to offer play)
+
+    enum PeekSide { case left, right }
+    enum PeekKind { case resume, launch }
+
+    /// Which side the play bump is peeking out on; nil when it isn't.
+    @Published var peekSide: PeekSide?
+    static let peekBump: CGFloat = 36
+
+    /// ▶ to resume a paused song, ▶? when there's nothing to resume.
+    var peekKind: PeekKind { player.hasTrack && !player.isPlaying ? .resume : .launch }
+    /// The camera housing plus one bump. The camera-side edge (and its curve)
+    /// stays hidden behind the housing.
+    var peekSize: CGSize {
+        CGSize(width: notchWidth + Self.peekBump + Self.closedTopRadius, height: notchHeight)
+    }
+    /// Horizontal shift of the peek shape from the screen's centre.
+    var peekOffset: CGFloat {
+        let shift = (Self.peekBump + Self.closedTopRadius) / 2
+        return peekSide == .left ? -shift : shift
+    }
+
     /// Whether the closed notch content should be shown at all.
     var showsClosedNotch: Bool {
         player.hasTrack && (!settings.hideWhenPaused || player.isPlaying)
@@ -113,18 +135,17 @@ struct NotchRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var hero
 
-    private enum Phase { case resting, closed, open }
+    private enum Phase { case resting, peek, closed, open }
 
     private var phase: Phase {
-        model.isOpen ? .open : (model.showsClosedNotch ? .closed : .resting)
+        if model.isOpen { return .open }
+        if model.showsClosedNotch { return .closed }
+        return model.peekSide != nil ? .peek : .resting
     }
 
     var body: some View {
         let phase = self.phase
-        let size: CGSize = phase == .open ? model.openSize
-            : (phase == .closed ? model.closedSize : model.restingSize)
-        let topRadius: CGFloat = phase == .open ? NotchModel.openTopRadius
-            : (phase == .closed ? NotchModel.closedTopRadius : 0)
+        let (size, topRadius) = geometry(phase)
         let bottomRadius = phase == .open ? NotchModel.openBottomRadius : NotchModel.closedBottomRadius
         let shape = NotchShape(topRadius: topRadius, bottomRadius: bottomRadius)
 
@@ -143,6 +164,9 @@ struct NotchRootView: View {
                         case .closed:
                             ClosedView(hero: hero)
                                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+                        case .peek:
+                            PeekView(side: model.peekSide ?? .right)
+                                .transition(.opacity)
                         case .resting:
                             Color.clear
                         }
@@ -151,6 +175,7 @@ struct NotchRootView: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .clipShape(shape)
+                .offset(x: phase == .peek ? model.peekOffset : 0)
                 .scaleEffect(model.isHovering && phase == .closed && !reduceMotion ? 1.04 : 1, anchor: .top)
                 .shadow(color: .black.opacity(phase == .open ? 0.5 : 0), radius: 18, y: 8)
                 .transition(.opacity)
@@ -161,6 +186,15 @@ struct NotchRootView: View {
         .animation(shapeAnimation, value: phase)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.65), value: model.isHovering)
         .preferredColorScheme(.dark)
+    }
+
+    private func geometry(_ phase: Phase) -> (CGSize, CGFloat) {
+        switch phase {
+        case .open: return (model.openSize, NotchModel.openTopRadius)
+        case .closed: return (model.closedSize, NotchModel.closedTopRadius)
+        case .peek: return (model.peekSize, NotchModel.closedTopRadius)
+        case .resting: return (model.restingSize, 0)
+        }
     }
 
     private var shapeAnimation: Animation {
@@ -239,6 +273,59 @@ struct ClosedView: View {
     }
 }
 
+// MARK: - Peek
+
+/// The small bump that reaches out of the hidden notch: ▶ resumes the paused
+/// song, ▶? opens Spotify and plays. The camera part stays empty.
+struct PeekView: View {
+    let side: NotchModel.PeekSide
+    @ObservedObject var model = NotchModel.shared
+    @ObservedObject var player = SpotifyPlayer.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+    @State private var taps = 0
+
+    var body: some View {
+        let kind = model.peekKind
+        HStack(spacing: 0) {
+            if side == .right { camera }
+            Button {
+                taps += 1
+                NotchWindowController.shared.peekActivated(kind)
+            } label: {
+                icon(kind)
+                    .frame(width: NotchModel.peekBump, height: model.notchHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .accessibilityLabel(kind == .resume ? "Resume \(player.title)" : "Open Spotify and play")
+            if side == .left { camera }
+        }
+        .frame(height: model.notchHeight)
+    }
+
+    private var camera: some View {
+        Color.clear.frame(width: model.notchWidth - NotchModel.closedTopRadius)
+    }
+
+    private func icon(_ kind: NotchModel.PeekKind) -> some View {
+        HStack(alignment: .top, spacing: 0.5) {
+            Image(systemName: "play.fill")
+                .font(.system(size: 12, weight: .semibold))
+            if kind == .launch {
+                Image(systemName: "questionmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .offset(y: -2)
+            }
+        }
+        .foregroundStyle(.white.opacity(kind == .resume ? 0.85 : 0.6))
+        .symbolEffect(.bounce, value: taps)
+        .scaleEffect(hovering && !reduceMotion ? 1.15 : 1)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: hovering)
+    }
+}
+
 // MARK: - Open player
 
 struct OpenPlayerView: View {
@@ -289,18 +376,41 @@ struct OpenPlayerView: View {
         .padding(.top, model.notchHeight + 14)
         .padding(.bottom, Self.bottomInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .overlay(alignment: .topTrailing) {
-            // Sits in the menu-bar strip to the right of the camera housing,
-            // its icon lined up with the inset like everything below it.
-            ControlButton(symbol: "gearshape.fill", size: 12, tint: .white.opacity(0.5),
-                          label: "Vizor Settings",
-                          box: CGSize(width: 28, height: min(model.notchHeight, 28)),
-                          alignment: .trailing) {
-                SettingsWindowController.shared.show()
+        .overlay(alignment: .top) {
+            // The menu-bar strips either side of the camera housing: volume in
+            // one corner (chosen in Settings), the gear in the other. Both icons
+            // line up with the inset like everything below them.
+            HStack(spacing: 0) {
+                if settings.volumeSide == .left {
+                    VolumeControl(room: cornerRoom, height: model.notchHeight, edge: .leading)
+                    Spacer(minLength: 0)
+                    settingsButton(edge: .trailing)
+                } else {
+                    settingsButton(edge: .leading)
+                    Spacer(minLength: 0)
+                    VolumeControl(room: cornerRoom, height: model.notchHeight, edge: .trailing)
+                }
             }
-            .frame(height: model.notchHeight)
-            .padding(.trailing, Self.inset - ControlButton.glyphPad)
+            .padding(.horizontal, Self.inset - ControlButton.glyphPad)
         }
+    }
+
+    private func settingsButton(edge: HorizontalAlignment) -> some View {
+        ControlButton(symbol: "gearshape.fill", size: 12, tint: .white.opacity(0.5),
+                      label: "Vizor Settings",
+                      box: CGSize(width: 28, height: min(model.notchHeight, 28)),
+                      alignment: edge == .leading ? .leading : .trailing) {
+            // Get out of the way at once so the player doesn't cover Settings.
+            NotchWindowController.shared.dismiss()
+            SettingsWindowController.shared.show()
+        }
+        .frame(height: model.notchHeight)
+    }
+
+    /// Width of one top corner, from the icon's box to just short of the camera housing.
+    private var cornerRoom: CGFloat {
+        let contentWidth = max(NotchModel.openWidth, model.closedSize.width)
+        return (contentWidth - model.notchWidth) / 2 - Self.inset + ControlButton.glyphPad - 10
     }
 }
 
@@ -320,7 +430,10 @@ struct LikeButton: View {
             box: CGSize(width: edgeWidth + ControlButton.glyphPad, height: 32),
             alignment: .trailing
         ) {
-            if !player.toggleLike() { SetupWindowController.shared.show() }
+            if !player.toggleLike() {
+                NotchWindowController.shared.dismiss()
+                SetupWindowController.shared.show()
+            }
         }
         .padding(.trailing, -ControlButton.glyphPad)
         .contentTransition(.symbolEffect(.replace))
@@ -328,39 +441,18 @@ struct LikeButton: View {
     }
 }
 
+/// Shuffle and repeat on the insets with the three playback buttons between
+/// them, so play/pause sits exactly in the middle of the player.
 struct TransportControls: View {
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var web = SpotifyWeb.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var forwardTaps = 0
     @State private var backTaps = 0
-    /// The speaker has expanded into the volume slider.
-    @State private var volumeOpen = false
-    @State private var collapseTask: Task<Void, Never>?
 
     var body: some View {
         GlassGroup {
-            // Swap rather than fade: the play button's glass is drawn by the
-            // glass group, so it has to leave the view to disappear.
-            ZStack {
-                if volumeOpen {
-                    VolumeCapsule()
-                        .transition(reduceMotion ? .opacity
-                                    : .opacity.combined(with: .scale(scale: 0.6, anchor: .trailing)))
-                        .onHover { inside in
-                            if inside { collapseTask?.cancel() } else { scheduleCollapse() }
-                        }
-                } else {
-                    buttons
-                        .transition(reduceMotion ? .opacity
-                                    : .opacity.combined(with: .scale(scale: 0.94)))
-                }
-            }
-            .frame(height: 48)
+            buttons.frame(height: 48)
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.8),
-                   value: volumeOpen)
-        .onDisappear { collapseTask?.cancel() }
     }
 
     private var buttons: some View {
@@ -388,49 +480,13 @@ struct TransportControls: View {
             Spacer()
             ControlButton(symbol: player.repeatMode == .track ? "repeat.1" : "repeat", size: 14,
                           tint: player.repeatMode == .off ? .white.opacity(0.55) : spotifyGreen,
-                          label: repeatLabel) {
+                          label: repeatLabel, alignment: .trailing) {
                 player.cycleRepeat()
             }
             .contentTransition(.symbolEffect(.replace))
-            Spacer()
-            speakerButton
         }
         // Outer icons sit exactly on the inset, in line with the progress bar.
         .padding(.horizontal, -ControlButton.glyphPad)
-    }
-
-    /// Tap mutes; pointing at it opens the volume slider.
-    private var speakerButton: some View {
-        ControlButton(symbol: VolumeCapsule.symbol(for: player.volume / 100), size: 14,
-                      tint: .white.opacity(0.55), label: "Volume", alignment: .trailing) {
-            player.toggleMute()
-        }
-        .contentTransition(.symbolEffect(.replace))
-        .onHover { if $0 { openVolume() } }
-        .accessibilityValue("\(Int(player.volume)) percent")
-        .accessibilityHint("Tap to mute. Point at it to show the volume slider.")
-        .accessibilityAdjustableAction { direction in
-            player.setVolume(player.volume + (direction == .increment ? 10 : -10))
-        }
-    }
-
-    private func openVolume() {
-        volumeOpen = true
-        // Closes on its own unless the pointer moves onto the slider.
-        scheduleCollapse()
-    }
-
-    private func scheduleCollapse() {
-        collapseTask?.cancel()
-        collapseTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(550))
-            guard !Task.isCancelled else { return }
-            if NSEvent.pressedMouseButtons != 0 {
-                scheduleCollapse()      // still dragging the bar; check again shortly
-                return
-            }
-            volumeOpen = false
-        }
     }
 
     private var repeatLabel: String {
@@ -442,13 +498,25 @@ struct TransportControls: View {
     }
 }
 
-/// The volume slider the speaker button expands into: a glass capsule spanning
-/// the controls row, in neutral white so it never looks like song progress.
-struct VolumeCapsule: View {
+/// Volume, in a top corner of the open player opposite the gear. Tap the speaker
+/// to mute; point at it and a slim bar slides out towards the camera housing.
+/// The bar is neutral white so it never looks like song progress.
+struct VolumeControl: View {
+    /// Width available from the icon's box to just short of the camera housing.
+    var room: CGFloat
+    var height: CGFloat
+    /// The player edge the icon sits on; the bar grows away from it.
+    var edge: HorizontalAlignment = .leading
     @ObservedObject var player = SpotifyPlayer.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var open = false
     @State private var dragLevel: Double?
+    @State private var collapseTask: Task<Void, Never>?
 
+    private static let iconBox: CGFloat = 30
+    private static let spacing: CGFloat = 4
     private var level: Double { dragLevel ?? player.volume / 100 }
+    private var barWidth: CGFloat { min(max(room - Self.iconBox - Self.spacing, 40), 90) }
 
     static func symbol(for level: Double) -> String {
         switch level {
@@ -460,53 +528,75 @@ struct VolumeCapsule: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button { player.toggleMute() } label: {
-                Image(systemName: Self.symbol(for: level))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 24, height: 24, alignment: .leading)
-                    .contentShape(Rectangle())
+        HStack(spacing: Self.spacing) {
+            if edge == .leading {
+                speaker
+                if open { bar }
+            } else {
+                if open { bar }
+                speaker
             }
-            .buttonStyle(PressableButtonStyle())
-            .help(level > 0 ? "Mute" : "Unmute")
-            .accessibilityLabel(level > 0 ? "Mute" : "Unmute")
-
-            SlimBar(fraction: level, colour: .white, active: true,
-                    onChange: { f in
-                        dragLevel = f
-                        player.setVolume(f * 100)
-                    },
-                    onEnd: { f in
-                        player.setVolume(f * 100)
-                        dragLevel = nil
-                    })
-                .accessibilityRepresentation {
-                    Slider(value: Binding(get: { player.volume }, set: { player.setVolume($0) }),
-                           in: 0...100) { Text("Volume") }
-                }
-
-            Text("\(Int((level * 100).rounded()))%")
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(width: 34, alignment: .trailing)
-                .accessibilityHidden(true)
         }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-        .frame(height: 44)
-        .modifier(GlassCapsule())
+        .frame(height: height)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside {
+                collapseTask?.cancel()
+                open = true
+            } else {
+                scheduleCollapse()
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.8),
+                   value: open)
+        .onDisappear { collapseTask?.cancel() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Volume")
+        .accessibilityValue("\(Int((level * 100).rounded())) percent")
+        .accessibilityAdjustableAction { direction in
+            player.setVolume(player.volume + (direction == .increment ? 10 : -10))
+        }
+        .accessibilityAction(named: level > 0 ? "Mute" : "Unmute") { player.toggleMute() }
     }
-}
 
-/// Liquid Glass capsule where available, a soft translucent one otherwise.
-struct GlassCapsule: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.tint(.white.opacity(0.08)).interactive(), in: Capsule())
-        } else {
-            content.background(Capsule().fill(.white.opacity(0.12)))
+    private var speaker: some View {
+        ControlButton(symbol: Self.symbol(for: level), size: 12,
+                      tint: .white.opacity(open ? 0.85 : 0.5),
+                      label: level > 0 ? "Mute" : "Unmute",
+                      box: CGSize(width: Self.iconBox, height: min(height, 28)),
+                      alignment: edge == .leading ? .leading : .trailing) {
+            player.toggleMute()
+        }
+        .contentTransition(.symbolEffect(.replace))
+    }
+
+    /// Fills left to right on either side; it only grows from the icon's side.
+    private var bar: some View {
+        SlimBar(fraction: level, colour: .white, active: true,
+                onChange: { f in
+                    dragLevel = f
+                    player.setVolume(f * 100)
+                },
+                onEnd: { f in
+                    player.setVolume(f * 100)
+                    dragLevel = nil
+                })
+            .frame(width: barWidth)
+            .transition(reduceMotion ? .opacity
+                        : .opacity.combined(with: .scale(scale: 0.2,
+                                                         anchor: edge == .leading ? .leading : .trailing)))
+    }
+
+    private func scheduleCollapse() {
+        collapseTask?.cancel()
+        collapseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            if NSEvent.pressedMouseButtons != 0 {
+                scheduleCollapse()      // still dragging the bar; check again shortly
+                return
+            }
+            open = false
         }
     }
 }
