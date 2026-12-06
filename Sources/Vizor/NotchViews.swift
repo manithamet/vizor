@@ -664,6 +664,7 @@ struct HeartBurst: View {
 /// them, so play/pause sits exactly in the middle of the player.
 struct TransportControls: View {
     @ObservedObject var player = SpotifyPlayer.shared
+    @ObservedObject var model = NotchModel.shared
     @ObservedObject var web = SpotifyWeb.shared
     @State private var forwardTaps = 0
     @State private var backTaps = 0
@@ -675,7 +676,7 @@ struct TransportControls: View {
     private var buttons: some View {
         HStack(spacing: 0) {
             ControlButton(symbol: "shuffle", size: 14,
-                          tint: player.shuffle ? spotifyGreen : .white.opacity(0.55),
+                          tint: player.shuffle ? model.colour : .white.opacity(0.55),
                           label: player.shuffle ? "Turn off shuffle" : "Shuffle",
                           alignment: .leading) {
                 player.toggleShuffle()
@@ -696,7 +697,7 @@ struct TransportControls: View {
             .symbolEffect(.bounce, value: forwardTaps)
             Spacer()
             ControlButton(symbol: player.repeatMode == .track ? "repeat.1" : "repeat", size: 14,
-                          tint: player.repeatMode == .off ? .white.opacity(0.55) : spotifyGreen,
+                          tint: player.repeatMode == .off ? .white.opacity(0.55) : model.colour,
                           label: repeatLabel, alignment: .trailing) {
                 player.cycleRepeat()
             }
