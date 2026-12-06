@@ -55,7 +55,7 @@ final class VizorSettings: ObservableObject {
 
     /// What the open player is made of below the camera strip.
     enum PlayerStyle: String, CaseIterable, Identifiable {
-        case glass, black
+        case glass, frosted, black
         var id: String { rawValue }
         var label: String { rawValue.capitalized }
     }
@@ -158,7 +158,8 @@ final class SettingsWindowController {
             let tabs = NSTabViewController()
             tabs.tabStyle = .toolbar
             tabs.addTabViewItem(Self.tab(GeneralPane(), label: "General", symbol: "gearshape"))
-            tabs.addTabViewItem(Self.tab(AppearancePane(), label: "Appearance", symbol: "textformat"))
+            tabs.addTabViewItem(Self.tab(AppearancePane(), label: "Appearance", symbol: "textformat",
+                                         scrollingHeight: 560))
             tabs.addTabViewItem(Self.tab(SpotifyPane(), label: "Spotify", symbol: "music.note"))
 
             let w = NSWindow(contentViewController: tabs)
@@ -174,11 +175,20 @@ final class SettingsWindowController {
 
     /// Each pane is as tall as its content; the window resizes to fit the
     /// selected tab (and when a pane grows, e.g. the Custom colour row).
-    private static func tab<V: View>(_ view: V, label: String, symbol: String) -> NSTabViewItem {
-        let host = NSHostingController(rootView: view
-            .scrollDisabled(true)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(width: paneWidth))
+    /// With `scrollingHeight`, the pane is that tall and scrolls (for panes with
+    /// many options); without it, the pane is exactly as tall as its content.
+    private static func tab<V: View>(_ view: V, label: String, symbol: String,
+                                     scrollingHeight: CGFloat? = nil) -> NSTabViewItem {
+        let host: NSHostingController<AnyView>
+        if let scrollingHeight {
+            host = NSHostingController(rootView: AnyView(view
+                .frame(width: paneWidth, height: scrollingHeight)))
+        } else {
+            host = NSHostingController(rootView: AnyView(view
+                .scrollDisabled(true)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: paneWidth)))
+        }
         host.sizingOptions = [.preferredContentSize]
         host.title = label
         let item = NSTabViewItem(viewController: host)
@@ -301,9 +311,13 @@ struct AppearancePane: View {
                     .disabled(settings.progressStyle != .waveform)
                 Toggle("Time above the playhead", isOn: $settings.timeAbovePlayhead)
                 Toggle("Like animation", isOn: $settings.likeBurst)
-                Text(settings.playerStyle == .glass
-                     ? "Glass lets your desktop show through below the camera strip."
-                     : "Solid black, like the closed notch.")
+                Text({
+                    switch settings.playerStyle {
+                    case .glass: return "Apple's Liquid Glass below the camera strip: it bends and reflects your desktop, with light along its edges."
+                    case .frosted: return "A soft frosted blur of your desktop below the camera strip."
+                    case .black: return "Solid black, like the closed notch."
+                    }
+                }())
                     .font(.caption).foregroundStyle(.secondary)
                 Picker("Volume side", selection: $settings.volumeSide) {
                     ForEach(VizorSettings.VolumeSide.allCases) { Text($0.label).tag($0) }

@@ -160,7 +160,7 @@ struct NotchRootView: View {
             // without one it simply fades in and out.
             if phase != .resting || model.hasHardwareNotch {
                 ZStack(alignment: .top) {
-                    NotchBackground(open: phase == .open && settings.playerStyle == .glass,
+                    NotchBackground(style: phase == .open ? settings.playerStyle : .black,
                                     solidTop: model.notchHeight / max(size.height, 1))
 
                     Group {
@@ -189,7 +189,7 @@ struct NotchRootView: View {
                         .init(color: .white.opacity(0), location: 0.78),
                         .init(color: .white.opacity(0.4), location: 1),
                     ], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                    .opacity(phase == .open && settings.playerStyle == .glass ? 1 : 0)
+                    .opacity(phase == .open && settings.playerStyle == .frosted ? 1 : 0)
                     .allowsHitTesting(false)
                 }
                 .offset(x: phase == .peek ? model.peekOffset : 0)
@@ -831,24 +831,70 @@ struct ProgressScrubber: View {
 /// black across the camera strip and turns into frosted glass below, so your
 /// desktop shows through more towards the bottom.
 struct NotchBackground: View {
-    var open: Bool
+    /// `.black` when closed or hidden, otherwise the chosen player style.
+    var style: VizorSettings.PlayerStyle
     /// Fraction of the height (from the top) that stays solid black.
     var solidTop: CGFloat
 
     var body: some View {
         ZStack {
+            if #available(macOS 26.0, *) {
+                LiquidGlassBackdrop()
+                    .opacity(style == .glass ? 1 : 0)
+            }
             BehindWindowBlur()
-                .opacity(open ? 1 : 0)
-            LinearGradient(stops: [
+                .opacity(style == .frosted || (style == .glass && !Self.hasLiquidGlass) ? 1 : 0)
+            // Solid black across the camera strip, thinning below it so the glass
+            // (and its edge light) shows more towards the bottom.
+            LinearGradient(stops: style == .glass && Self.hasLiquidGlass ? [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: solidTop),
+                .init(color: .black.opacity(0.4), location: 0.5),
+                .init(color: .black.opacity(0), location: 0.92),
+            ] : [
                 .init(color: .black, location: 0),
                 .init(color: .black, location: solidTop),
                 .init(color: .black.opacity(0.55), location: 0.5),
                 .init(color: .black.opacity(0.26), location: 1),
             ], startPoint: .top, endPoint: .bottom)
             Color.black
-                .opacity(open ? 0 : 1)
+                .opacity(style == .black ? 1 : 0)
         }
     }
+
+    static var hasLiquidGlass: Bool {
+        if #available(macOS 26.0, *) { return true }
+        return false
+    }
+}
+
+/// Apple's native Liquid Glass (macOS 26+): refracts and reflects what's behind
+/// the window, adapts its tone, and draws light along its edges. Its top corners
+/// sit above the screen edge, so only the rounded bottom corners show, matching
+/// the notch shape; it's inset to the shape's body below the top curves.
+@available(macOS 26.0, *)
+struct LiquidGlassBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        let glass = NSGlassEffectView()
+        glass.style = .regular
+        glass.cornerRadius = NotchModel.openBottomRadius
+        // A dark tint keeps light text readable on bright wallpapers.
+        glass.tintColor = NSColor.black.withAlphaComponent(0.32)
+        if #available(macOS 27.0, *) { glass.effectIsInteractive = false }
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(glass)
+        let inset = NotchModel.openTopRadius
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: inset),
+            glass.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -inset),
+            glass.topAnchor.constraint(equalTo: container.topAnchor, constant: -(NotchModel.openBottomRadius + 10)),
+            glass.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        return container
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 /// macOS's own frosted material, blurring whatever is behind the window.
