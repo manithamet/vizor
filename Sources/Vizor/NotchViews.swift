@@ -889,6 +889,15 @@ struct WaveformScrubber: View {
                     let width = max(geo.size.width, 1)
                     let playX = width * fraction
                     ZStack(alignment: .topLeading) {
+                        // A soft, round glow behind the playhead. It's a separate
+                        // view so nothing clips it into a box.
+                        RadialGradient(colors: [Color(nsColor: to).opacity(0.5), Color(nsColor: to).opacity(0)],
+                                       center: .center, startRadius: 0, endRadius: 22)
+                            .frame(width: 44, height: 44)
+                            .scaleEffect(x: 1.25, y: 0.85)
+                            .position(x: playX, y: Self.pillArea + Self.waveHeight / 2)
+                            .opacity(fraction > 0 ? 1 : 0)
+                            .allowsHitTesting(false)
                         TimePill(text: ProgressScrubber.format(fraction * player.duration))
                             .position(x: min(max(playX, TimePill.width / 2), width - TimePill.width / 2),
                                       y: TimePill.totalHeight / 2)
@@ -957,14 +966,6 @@ struct WaveformScrubber: View {
             lines.append((rect, played, playIndex > 0 ? CGFloat(i) / CGFloat(playIndex) : 1, distance <= 3))
         }
 
-        // Soft glow behind the lines around the playhead.
-        ctx.drawLayer { glow in
-            glow.addFilter(.blur(radius: 3))
-            for line in lines where line.near && line.played {
-                glow.fill(Path(roundedRect: line.rect.insetBy(dx: -1, dy: -1), cornerRadius: 2),
-                          with: .color(Color(nsColor: to).opacity(0.9)))
-            }
-        }
         for line in lines {
             let path = Path(roundedRect: line.rect, cornerRadius: Self.lineWidth / 2)
             if line.played {
