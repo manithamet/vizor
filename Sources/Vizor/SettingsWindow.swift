@@ -114,33 +114,48 @@ final class SettingsWindowController {
     static let shared = SettingsWindowController()
     private var window: NSWindow?
 
+    /// A standard Mac settings window: toolbar tabs that resize the window to fit.
     func show() {
         if window == nil {
-            let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 460, height: 700),
-                styleMask: [.titled, .closable],
-                backing: .buffered, defer: false
-            )
-            w.title = "Vizor Settings"
+            let tabs = NSTabViewController()
+            tabs.tabStyle = .toolbar
+            tabs.addTabViewItem(Self.tab(GeneralPane(), label: "General", symbol: "gearshape", height: 330))
+            tabs.addTabViewItem(Self.tab(AppearancePane(), label: "Appearance", symbol: "textformat", height: 560))
+            tabs.addTabViewItem(Self.tab(SpotifyPane(), label: "Spotify", symbol: "music.note", height: 230))
+
+            let w = NSWindow(contentViewController: tabs)
+            w.styleMask = [.titled, .closable]
+            w.toolbarStyle = .preference
             w.isReleasedWhenClosed = false
-            w.contentView = NSHostingView(rootView: SettingsView())
             w.center()
             window = w
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
+
+    private static func tab<V: View>(_ view: V, label: String, symbol: String, height: CGFloat) -> NSTabViewItem {
+        let host = NSHostingController(rootView: view.frame(width: paneWidth, height: height))
+        host.title = label
+        host.preferredContentSize = NSSize(width: paneWidth, height: height)
+        let item = NSTabViewItem(viewController: host)
+        item.label = label
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        return item
+    }
+
+    static let paneWidth: CGFloat = 480
 }
 
-struct SettingsView: View {
+// MARK: - Panes
+
+struct GeneralPane: View {
     @ObservedObject var settings = VizorSettings.shared
-    @ObservedObject var web = SpotifyWeb.shared
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
         Form {
-            Section("General") {
-                Toggle("Show V in menu bar", isOn: $settings.showMenuBarIcon)
+            Section {
                 Toggle("Open at login", isOn: $openAtLogin)
                     .onChange(of: openAtLogin) {
                         do {
@@ -149,69 +164,20 @@ struct SettingsView: View {
                             openAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
+                Toggle("Show V in menu bar", isOn: $settings.showMenuBarIcon)
                 if !settings.showMenuBarIcon {
-                    Text("Vizor keeps running. To get back here, hover over the notch and click the gear, or open Vizor again from Spotlight or Applications.")
+                    Text("Vizor keeps running. To get back here, open the player and click the gear, or open Vizor again from Spotlight or Applications.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            Section("Text") {
-                Toggle("Show artist", isOn: $settings.showArtist)
-                Picker("Artist side", selection: $settings.artistSide) {
-                    ForEach(VizorSettings.ArtistSide.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .disabled(!settings.showArtist)
-                Text(settings.showArtist
-                     ? "The song title shows on the other side."
-                     : "The song title scrolls across both sides of the notch.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Picker("Text colour", selection: $settings.textColour) {
-                    ForEach(VizorSettings.TextColour.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                if settings.textColour == .custom {
-                    ColorPicker("Custom colour", selection: $settings.customColour, supportsOpacity: false)
-                }
-                Text("Used for the song title and artist, the visualizer and the progress bar.")
-                    .font(.caption).foregroundStyle(.secondary)
-                LabeledContent("Scrolling text width") {
-                    HStack {
-                        Slider(value: $settings.marqueeWidth, in: 60...160, step: 10)
-                        Text("\(Int(settings.marqueeWidth)) pt").monospacedDigit().frame(width: 48, alignment: .trailing)
-                    }
-                }
-                Picker("Scroll speed", selection: $settings.scrollSpeed) {
-                    ForEach(VizorSettings.ScrollSpeed.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            }
-
-            Section("Notch") {
-                Toggle("Show album art", isOn: $settings.showAlbumArt)
-                Toggle("Show visualizer", isOn: $settings.showVisualizer)
-                Toggle("Hide when paused", isOn: $settings.hideWhenPaused)
+            Section("Behaviour") {
                 Picker("Open on hover", selection: $settings.hoverDelay) {
                     ForEach(VizorSettings.HoverDelay.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-            }
-
-            Section("Spotify") {
-                HStack {
-                    Label(web.isConnected ? "Connected" : "Not connected",
-                          systemImage: web.isConnected ? "checkmark.circle.fill" : "xmark.circle")
-                        .foregroundStyle(web.isConnected ? spotifyGreen : .secondary)
-                    Spacer()
-                    if web.isConnected {
-                        Button("Disconnect") { web.disconnect() }
-                    } else {
-                        Button("Connect…") { SetupWindowController.shared.show() }
-                    }
-                }
-                Text("Connecting enables the heart (Liked Songs) and repeat-one.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Hide when paused", isOn: $settings.hideWhenPaused)
             }
 
             Section {
@@ -225,6 +191,81 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 700)
+    }
+}
+
+struct AppearancePane: View {
+    @ObservedObject var settings = VizorSettings.shared
+
+    var body: some View {
+        Form {
+            Section("Text") {
+                Toggle("Show artist", isOn: $settings.showArtist)
+                Picker("Artist side", selection: $settings.artistSide) {
+                    ForEach(VizorSettings.ArtistSide.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!settings.showArtist)
+                Text(settings.showArtist
+                     ? "The song title shows on the other side."
+                     : "The song title scrolls across both sides of the notch.")
+                    .font(.caption).foregroundStyle(.secondary)
+                LabeledContent("Text width") {
+                    HStack {
+                        Slider(value: $settings.marqueeWidth, in: 60...160, step: 10)
+                        Text("\(Int(settings.marqueeWidth)) pt").monospacedDigit().frame(width: 48, alignment: .trailing)
+                    }
+                }
+                Picker("Scroll speed", selection: $settings.scrollSpeed) {
+                    ForEach(VizorSettings.ScrollSpeed.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            Section("Colour") {
+                Picker("Text colour", selection: $settings.textColour) {
+                    ForEach(VizorSettings.TextColour.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if settings.textColour == .custom {
+                    ColorPicker("Custom colour", selection: $settings.customColour, supportsOpacity: false)
+                }
+                Text("Used for the song title and artist, the visualizer, and the progress and volume bars.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section("Notch") {
+                Toggle("Show album art", isOn: $settings.showAlbumArt)
+                Toggle("Show visualizer", isOn: $settings.showVisualizer)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct SpotifyPane: View {
+    @ObservedObject var web = SpotifyWeb.shared
+
+    var body: some View {
+        Form {
+            Section {
+                HStack {
+                    Label(web.isConnected ? "Connected" : "Not connected",
+                          systemImage: web.isConnected ? "checkmark.circle.fill" : "xmark.circle")
+                        .foregroundStyle(web.isConnected ? spotifyGreen : .secondary)
+                    Spacer()
+                    if web.isConnected {
+                        Button("Disconnect") { web.disconnect() }
+                    } else {
+                        Button("Connect…") { SetupWindowController.shared.show() }
+                    }
+                }
+                Text("Connecting enables the heart (Liked Songs) and repeat one. Play, skip, seek, shuffle and volume work without it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
     }
 }

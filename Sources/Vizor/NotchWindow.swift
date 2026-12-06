@@ -94,6 +94,7 @@ final class NotchWindowController {
         }
         model.notchWidth = notchWidth
         model.notchHeight = notchHeight
+        model.hasHardwareNotch = screen.safeAreaInsets.top > 0
 
         let size = CGSize(width: model.openSize.width + 40, height: model.openSize.height + 30)
         panel.setFrame(CGRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height,
@@ -114,6 +115,13 @@ final class NotchWindowController {
         guard let panel else { return }
         let p = NSEvent.mouseLocation
 
+        // Mid-drag (volume or progress bar) the pointer may wander outside;
+        // keep the player open and keep receiving the drag.
+        if model.isOpen && NSEvent.pressedMouseButtons != 0 {
+            closeWork?.cancel(); closeWork = nil
+            return
+        }
+
         if model.isOpen {
             let inside = activeRect(open: true).insetBy(dx: -8, dy: -8).contains(p)
             panel.ignoresMouseEvents = !inside
@@ -127,6 +135,7 @@ final class NotchWindowController {
         } else {
             let inside = model.showsClosedNotch && activeRect(open: false).contains(p)
             panel.ignoresMouseEvents = !inside
+            if model.isHovering != inside { model.isHovering = inside }
             if inside {
                 if openWork == nil {
                     let work = DispatchWorkItem { [weak self] in
@@ -146,8 +155,13 @@ final class NotchWindowController {
     private func setOpen(_ open: Bool) {
         closeWork = nil
         guard model.isOpen != open else { return }
+        model.isHovering = false
         model.isOpen = open
         panel?.ignoresMouseEvents = !open
-        if open { player.notchOpened() }
+        if open {
+            // A light tap on Force Touch trackpads as the player opens.
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            player.notchOpened()
+        }
     }
 }

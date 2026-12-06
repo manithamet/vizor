@@ -2,6 +2,16 @@
 //  NotchViews.swift
 //  Vizor
 //
+//  Everything drawn inside the notch: the shape, the closed strip and the open player.
+//
+//  Design notes (Apple HIG):
+//  - The notch body is solid black so it reads as part of the hardware, like the
+//    Dynamic Island. Liquid Glass is reserved for controls that float above it.
+//  - Motion is physical (springs) and grows out of the camera housing; it is
+//    toned down when Reduce Motion is on.
+//  - Every control has an accessibility label; the two bars act as sliders for
+//    VoiceOver.
+//
 
 import SwiftUI
 
@@ -11,14 +21,20 @@ final class NotchModel: ObservableObject {
     static let shared = NotchModel()
 
     @Published var isOpen = false
+    /// Pointer is over the closed notch (before it opens).
+    @Published var isHovering = false
     @Published var notchWidth: CGFloat = 200
     @Published var notchHeight: CGFloat = 32
+    /// False on displays without a camera housing to hide behind.
+    @Published var hasHardwareNotch = true
 
-    static let openWidth: CGFloat = 440
-    static let openContentHeight: CGFloat = 150
+    static let openWidth: CGFloat = 460
+    static let openContentHeight: CGFloat = 216
     /// Inward curve where the shape meets the top of the screen.
     static let closedTopRadius: CGFloat = 6
-    static let openTopRadius: CGFloat = 10
+    static let openTopRadius: CGFloat = 12
+    static let closedBottomRadius: CGFloat = 10
+    static let openBottomRadius: CGFloat = 30
 
     private var settings: VizorSettings { .shared }
     private var player: SpotifyPlayer { .shared }
@@ -36,13 +52,15 @@ final class NotchModel: ObservableObject {
         CGSize(width: max(Self.openWidth, closedSize.width) + 2 * Self.openTopRadius,
                height: notchHeight + Self.openContentHeight)
     }
+    /// Tucked exactly behind the camera housing, so it's invisible.
+    var restingSize: CGSize { CGSize(width: notchWidth, height: notchHeight) }
 
     /// Whether the closed notch content should be shown at all.
     var showsClosedNotch: Bool {
         player.hasTrack && (!settings.hideWhenPaused || player.isPlaying)
     }
 
-    /// The chosen text colour: song title, artist, visualizer and progress bar.
+    /// The chosen text colour: song title, artist, visualizer and bars.
     var colour: Color {
         switch settings.textColour {
         case .album: return player.accent
@@ -64,7 +82,7 @@ struct NotchShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        let t = min(topRadius, rect.width / 4, rect.height / 2)
+        let t = max(0, min(topRadius, rect.width / 4, rect.height / 2))
         let b = max(0, min(bottomRadius, rect.height - t, (rect.width - 2 * t) / 2))
         var p = Path()
         p.move(to: CGPoint(x: rect.minX, y: rect.minY))
@@ -86,46 +104,84 @@ struct NotchShape: Shape {
 
 let spotifyGreen = Color(red: 0.11, green: 0.73, blue: 0.33)
 
+// MARK: - Root
+
 struct NotchRootView: View {
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var settings = VizorSettings.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var hero
+
+    private enum Phase { case resting, closed, open }
+
+    private var phase: Phase {
+        model.isOpen ? .open : (model.showsClosedNotch ? .closed : .resting)
+    }
 
     var body: some View {
-        let size = model.isOpen ? model.openSize : model.closedSize
-        let topRadius = model.isOpen ? NotchModel.openTopRadius : NotchModel.closedTopRadius
+        let phase = self.phase
+        let size: CGSize = phase == .open ? model.openSize
+            : (phase == .closed ? model.closedSize : model.restingSize)
+        let topRadius: CGFloat = phase == .open ? NotchModel.openTopRadius
+            : (phase == .closed ? NotchModel.closedTopRadius : 0)
+        let bottomRadius = phase == .open ? NotchModel.openBottomRadius : NotchModel.closedBottomRadius
+        let shape = NotchShape(topRadius: topRadius, bottomRadius: bottomRadius)
+
         VStack(spacing: 0) {
-            if model.showsClosedNotch || model.isOpen {
+            // With a camera housing the shape rests hidden behind it and grows out;
+            // without one it simply fades in and out.
+            if phase != .resting || model.hasHardwareNotch {
                 ZStack(alignment: .top) {
-                    NotchShape(topRadius: topRadius, bottomRadius: model.isOpen ? 26 : 10)
-                        .fill(.black)
+                    shape.fill(.black)
 
                     Group {
-                        if model.isOpen {
-                            OpenPlayerView()
-                                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
-                        } else {
-                            ClosedView()
-                                .transition(.opacity)
+                        switch phase {
+                        case .open:
+                            OpenPlayerView(hero: hero)
+                                .transition(openTransition)
+                        case .closed:
+                            ClosedView(hero: hero)
+                                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+                        case .resting:
+                            Color.clear
                         }
                     }
                     .padding(.horizontal, topRadius)
                 }
                 .frame(width: size.width, height: size.height)
-                .shadow(color: .black.opacity(model.isOpen ? 0.45 : 0), radius: 12, y: 4)
+                .clipShape(shape)
+                .scaleEffect(model.isHovering && phase == .closed && !reduceMotion ? 1.04 : 1, anchor: .top)
+                .shadow(color: .black.opacity(phase == .open ? 0.5 : 0), radius: 18, y: 8)
+                .transition(.opacity)
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.isOpen)
-        .animation(.easeInOut(duration: 0.25), value: model.showsClosedNotch)
+        .animation(shapeAnimation, value: phase)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.65), value: model.isHovering)
         .preferredColorScheme(.dark)
+    }
+
+    private var shapeAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.8)
+    }
+
+    private var openTransition: AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(
+            insertion: .opacity
+                .combined(with: .scale(scale: 0.92, anchor: .top))
+                .animation(.spring(response: 0.45, dampingFraction: 0.82).delay(0.06)),
+            removal: .opacity.animation(.easeOut(duration: 0.12))
+        )
     }
 }
 
 // MARK: - Closed
 
 struct ClosedView: View {
+    var hero: Namespace.ID
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var settings = VizorSettings.shared
@@ -138,7 +194,8 @@ struct ClosedView: View {
         HStack(spacing: 0) {
             HStack(spacing: 8) {
                 if settings.showAlbumArt {
-                    ArtworkView(size: model.artSize, radius: 4)
+                    ArtworkView(size: model.artSize, radius: 5)
+                        .matchedGeometryEffect(id: "artwork", in: hero)
                 }
                 wingText(.left)
             }
@@ -160,6 +217,9 @@ struct ClosedView: View {
         .frame(height: model.notchHeight)
         .onChange(of: player.title) { tickerStart = Date() }
         .onChange(of: settings.showArtist) { tickerStart = Date() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Now playing: \(player.title) by \(player.artist)")
+        .accessibilityHint("Point at the notch to open the player")
     }
 
     /// Artist on the chosen side and the title on the other; with the artist
@@ -179,35 +239,55 @@ struct ClosedView: View {
     }
 }
 
-// MARK: - Open
+// MARK: - Open player
 
 struct OpenPlayerView: View {
+    var hero: Namespace.ID
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
-    @ObservedObject var web = SpotifyWeb.shared
     @ObservedObject var settings = VizorSettings.shared
 
+    private static let artSize: CGFloat = 64
+    private static let horizontalPadding: CGFloat = 20
+    private static let likeWidth: CGFloat = 32
+    private static var textWidth: CGFloat {
+        NotchModel.openWidth - 2 * horizontalPadding - artSize - 14 - 8 - likeWidth
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 14) {
-                ArtworkView(size: 72, radius: 10)
+                ArtworkView(size: Self.artSize, radius: 12)
+                    .matchedGeometryEffect(id: "artwork", in: hero)
+                    .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
                 VStack(alignment: .leading, spacing: 3) {
-                    MarqueeText(text: player.title, size: 15, weight: .semibold, color: model.colour, width: 280)
-                    MarqueeText(text: player.artist, size: 13, weight: .regular, color: model.colour, width: 280)
-                    ProgressBar()
-                        .padding(.top, 6)
+                    MarqueeText(text: player.title, size: 15, weight: .semibold,
+                                color: model.colour, width: Self.textWidth)
+                    MarqueeText(text: player.artist, size: 13, weight: .regular,
+                                color: model.colour, width: Self.textWidth)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                LikeButton()
+                    .frame(width: Self.likeWidth)
             }
-            controls
+
+            ProgressScrubber()
+                .padding(.top, 14)
+
+            TransportControls()
+                .padding(.top, 8)
+
+            VolumeControl()
+                .padding(.top, 10)
         }
-        .padding(.horizontal, 22)
-        .padding(.top, model.notchHeight + 6)
-        .padding(.bottom, 12)
+        .padding(.horizontal, Self.horizontalPadding)
+        .padding(.top, model.notchHeight + 12)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .topTrailing) {
-            // Sits in the menu-bar strip to the right of the camera notch.
-            ControlButton(symbol: "gearshape.fill", size: 12, tint: .gray, help: "Vizor Settings",
+            // Sits in the menu-bar strip to the right of the camera housing.
+            ControlButton(symbol: "gearshape.fill", size: 12, tint: .white.opacity(0.5),
+                          label: "Vizor Settings",
                           box: CGSize(width: 28, height: min(model.notchHeight, 28))) {
                 SettingsWindowController.shared.show()
             }
@@ -215,39 +295,134 @@ struct OpenPlayerView: View {
             .padding(.trailing, 16)
         }
     }
+}
 
-    private var controls: some View {
-        HStack(spacing: 0) {
-            ControlButton(symbol: "shuffle", tint: player.shuffle ? spotifyGreen : .gray, help: "Shuffle") {
-                player.toggleShuffle()
-            }
-            Spacer()
-            ControlButton(symbol: "backward.fill", size: 17, help: "Previous") { player.previous() }
-            Spacer()
-            ControlButton(symbol: player.isPlaying ? "pause.fill" : "play.fill", size: 24,
-                          help: player.isPlaying ? "Pause" : "Play") { player.playPause() }
-            Spacer()
-            ControlButton(symbol: "forward.fill", size: 17, help: "Next") { player.next() }
-            Spacer()
-            ControlButton(symbol: player.repeatMode == .track ? "repeat.1" : "repeat",
-                          tint: player.repeatMode == .off ? .gray : spotifyGreen,
-                          help: repeatHelp) { player.cycleRepeat() }
-            Spacer()
-            ControlButton(symbol: player.isLiked == true ? "heart.fill" : "heart",
-                          tint: player.isLiked == true ? spotifyGreen : (web.isConnected ? .white : .gray.opacity(0.6)),
-                          help: web.isConnected ? "Add to Liked Songs" : "Connect Spotify to like songs") {
-                if !player.toggleLike() { SetupWindowController.shared.show() }
-            }
+struct LikeButton: View {
+    @ObservedObject var player = SpotifyPlayer.shared
+    @ObservedObject var web = SpotifyWeb.shared
+
+    var body: some View {
+        let liked = player.isLiked == true
+        ControlButton(
+            symbol: liked ? "heart.fill" : "heart", size: 16,
+            tint: liked ? spotifyGreen : (web.isConnected ? .white.opacity(0.85) : .white.opacity(0.35)),
+            label: liked ? "Remove from Liked Songs"
+                : (web.isConnected ? "Add to Liked Songs" : "Connect Spotify to like songs"),
+            box: CGSize(width: 32, height: 32)
+        ) {
+            if !player.toggleLike() { SetupWindowController.shared.show() }
         }
-        .padding(.horizontal, 8)
+        .contentTransition(.symbolEffect(.replace))
+        .symbolEffect(.bounce, value: liked)
+    }
+}
+
+struct TransportControls: View {
+    @ObservedObject var player = SpotifyPlayer.shared
+    @ObservedObject var web = SpotifyWeb.shared
+    @State private var forwardTaps = 0
+    @State private var backTaps = 0
+
+    var body: some View {
+        GlassGroup {
+            HStack(spacing: 0) {
+                ControlButton(symbol: "shuffle", size: 14,
+                              tint: player.shuffle ? spotifyGreen : .white.opacity(0.55),
+                              label: player.shuffle ? "Turn off shuffle" : "Shuffle") {
+                    player.toggleShuffle()
+                }
+                Spacer()
+                ControlButton(symbol: "backward.fill", size: 18, label: "Previous") {
+                    backTaps += 1
+                    player.previous()
+                }
+                .symbolEffect(.bounce, value: backTaps)
+                Spacer()
+                PlayPauseButton()
+                Spacer()
+                ControlButton(symbol: "forward.fill", size: 18, label: "Next") {
+                    forwardTaps += 1
+                    player.next()
+                }
+                .symbolEffect(.bounce, value: forwardTaps)
+                Spacer()
+                ControlButton(symbol: player.repeatMode == .track ? "repeat.1" : "repeat", size: 14,
+                              tint: player.repeatMode == .off ? .white.opacity(0.55) : spotifyGreen,
+                              label: repeatLabel) {
+                    player.cycleRepeat()
+                }
+                .contentTransition(.symbolEffect(.replace))
+            }
+            .padding(.horizontal, 6)
+        }
     }
 
-    private var repeatHelp: String {
+    private var repeatLabel: String {
         switch player.repeatMode {
         case .off: return "Repeat"
-        case .context: return web.isConnected ? "Repeat one" : "Repeat (connect Spotify for repeat one)"
-        case .track: return "Repeat off"
+        case .context: return web.isConnected ? "Repeat one" : "Turn off repeat (connect Spotify for repeat one)"
+        case .track: return "Turn off repeat"
         }
+    }
+}
+
+/// The primary control: a Liquid Glass circle on macOS 26 and later.
+struct PlayPauseButton: View {
+    @ObservedObject var player = SpotifyPlayer.shared
+    @State private var hovering = false
+
+    var body: some View {
+        Button { player.playPause() } label: {
+            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(.white)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 48, height: 48)
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .modifier(GlassCircle(hovering: hovering))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
+        .help(player.isPlaying ? "Pause" : "Play")
+        .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+    }
+}
+
+/// Liquid Glass where available, a soft translucent disc otherwise.
+struct GlassCircle: ViewModifier {
+    var hovering: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.tint(.white.opacity(hovering ? 0.2 : 0.12)).interactive(), in: Circle())
+        } else {
+            content.background(Circle().fill(.white.opacity(hovering ? 0.2 : 0.14)))
+        }
+    }
+}
+
+/// Groups glass shapes so they blend and morph together (macOS 26+).
+struct GlassGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 16) { content }
+        } else {
+            content
+        }
+    }
+}
+
+struct PressableButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.86 : 1)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }
 
@@ -255,7 +430,7 @@ struct ControlButton: View {
     let symbol: String
     var size: CGFloat = 15
     var tint: Color = .white
-    var help: String = ""
+    var label: String
     var box = CGSize(width: 36, height: 32)
     let action: () -> Void
     @State private var hovering = false
@@ -267,48 +442,81 @@ struct ControlButton: View {
                 .foregroundStyle(tint)
                 .frame(width: box.width, height: box.height)
                 .background(Circle().fill(.white.opacity(hovering ? 0.12 : 0)))
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .help(help)
+        .buttonStyle(PressableButtonStyle())
+        .help(label)
+        .accessibilityLabel(label)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
 
-struct ProgressBar: View {
+// MARK: - Bars
+
+/// A thin bar that thickens while you point at or drag it (Apple Music style).
+struct SlimBar: View {
+    var fraction: Double
+    var colour: Color
+    var active: Bool
+    var onChange: (Double) -> Void
+    var onEnd: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.16))
+                Capsule().fill(colour).frame(width: width * min(max(fraction, 0), 1))
+            }
+            .frame(height: active ? 7 : 4)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { onChange(min(max($0.location.x / width, 0), 1)) }
+                    .onEnded { onEnd(min(max($0.location.x / width, 0), 1)) }
+            )
+        }
+        .frame(height: 12)
+        .animation(.spring(response: 0.25, dampingFraction: 0.75), value: active)
+    }
+}
+
+struct ProgressScrubber: View {
     @ObservedObject var player = SpotifyPlayer.shared
+    @ObservedObject var model = NotchModel.shared
     @State private var dragFraction: Double?
+    @State private var hovering = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
             let duration = max(player.duration, 1)
             let fraction = dragFraction ?? min(player.position(at: context.date) / duration, 1)
             VStack(spacing: 4) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.18))
-                        Capsule().fill(NotchModel.shared.colour).frame(width: geo.size.width * fraction)
-                    }
-                    .frame(height: dragFraction == nil ? 4 : 6)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { dragFraction = min(max($0.location.x / geo.size.width, 0), 1) }
-                        .onEnded { _ in
-                            if let f = dragFraction { player.seek(to: f * player.duration) }
+                SlimBar(fraction: fraction, colour: model.colour,
+                        active: hovering || dragFraction != nil,
+                        onChange: { dragFraction = $0 },
+                        onEnd: { f in
+                            player.seek(to: f * player.duration)
                             dragFraction = nil
                         })
-                }
-                .frame(height: 10)
                 HStack {
                     Text(Self.format(fraction * player.duration))
                     Spacer()
-                    Text(Self.format(player.duration))
+                    Text("-" + Self.format(max(0, player.duration - fraction * player.duration)))
                 }
                 .font(.system(size: 10, weight: .medium).monospacedDigit())
-                .foregroundStyle(.gray)
+                .foregroundStyle(.white.opacity(0.5))
             }
+        }
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Playback position")
+        .accessibilityValue("\(Self.format(player.position())) of \(Self.format(player.duration))")
+        .accessibilityAdjustableAction { direction in
+            let step: Double = direction == .increment ? 10 : -10
+            player.seek(to: min(max(player.position() + step, 0), player.duration))
         }
     }
 
@@ -316,6 +524,56 @@ struct ProgressBar: View {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let s = Int(seconds)
         return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+struct VolumeControl: View {
+    @ObservedObject var player = SpotifyPlayer.shared
+    @ObservedObject var model = NotchModel.shared
+    @State private var dragLevel: Double?
+    @State private var hovering = false
+
+    private var level: Double { dragLevel ?? player.volume / 100 }
+
+    private var symbol: String {
+        switch level {
+        case ...0: return "speaker.slash.fill"
+        case ..<0.34: return "speaker.wave.1.fill"
+        case ..<0.67: return "speaker.wave.2.fill"
+        default: return "speaker.wave.3.fill"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { player.toggleMute() } label: {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 22, height: 20, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            .help(level > 0 ? "Mute" : "Unmute")
+            .accessibilityLabel(level > 0 ? "Mute" : "Unmute")
+
+            SlimBar(fraction: level, colour: model.colour,
+                    active: hovering || dragLevel != nil,
+                    onChange: { f in
+                        dragLevel = f
+                        player.setVolume(f * 100)
+                    },
+                    onEnd: { f in
+                        player.setVolume(f * 100)
+                        dragLevel = nil
+                    })
+                .onHover { hovering = $0 }
+                .accessibilityRepresentation {
+                    Slider(value: Binding(get: { player.volume }, set: { player.setVolume($0) }),
+                           in: 0...100) { Text("Volume") }
+                }
+        }
     }
 }
 
@@ -327,49 +585,58 @@ struct ArtworkView: View {
     let radius: CGFloat
 
     var body: some View {
-        Group {
+        ZStack {
             if let art = player.artwork {
-                Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
+                Image(nsImage: art)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .id(ObjectIdentifier(art))
+                    .transition(.opacity)
             } else {
-                ZStack {
-                    Color.white.opacity(0.1)
-                    Image(systemName: "music.note").foregroundStyle(.gray)
-                        .font(.system(size: size * 0.45))
-                }
+                Color.white.opacity(0.1)
+                Image(systemName: "music.note")
+                    .foregroundStyle(.white.opacity(0.5))
+                    .font(.system(size: size * 0.42))
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .animation(.easeInOut(duration: 0.35), value: player.artwork.map(ObjectIdentifier.init))
+        .accessibilityHidden(true)
     }
 }
 
 struct VisualizerView: View {
     let playing: Bool
     let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let bars = 4
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 12, paused: !playing)) { context in
+        let animating = playing && !reduceMotion
+        TimelineView(.animation(minimumInterval: 1.0 / 12, paused: !animating)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             GeometryReader { geo in
                 HStack(alignment: .center, spacing: 2) {
                     ForEach(0..<bars, id: \.self) { i in
-                        let level = playing ? 0.3 + 0.7 * abs(sin(t * (3.1 + Double(i) * 1.3) + Double(i) * 1.7)) : 0.2
+                        let level = animating
+                            ? 0.3 + 0.7 * abs(sin(t * (3.1 + Double(i) * 1.3) + Double(i) * 1.7))
+                            : (playing ? 0.5 : 0.2)
                         Capsule()
                             .fill(color)
                             .frame(height: max(2, geo.size.height * level))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(.easeInOut(duration: 0.15), value: level(t))
+                .animation(.easeInOut(duration: 0.15), value: Int(t * 12))
             }
         }
+        .accessibilityHidden(true)
     }
-
-    private func level(_ t: Double) -> Int { Int(t * 12) }
 }
 
 /// Text that scrolls left in a loop when it doesn't fit, like a terminal ticker.
+/// With Reduce Motion on it stays still and truncates instead.
 struct MarqueeText: View {
     let text: String
     var size: CGFloat
@@ -380,13 +647,27 @@ struct MarqueeText: View {
     var pause: Double = 1.6     // seconds at the start of each loop
     private let gap: CGFloat = 28
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
 
     private var textWidth: CGFloat { Self.measure(text, size: size, weight: weight) }
 
     var body: some View {
+        if reduceMotion {
+            Text(text)
+                .font(.system(size: size, weight: weight))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(width: width, alignment: .leading)
+        } else {
+            scrolling
+        }
+    }
+
+    private var scrolling: some View {
         let overflow = textWidth > width
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !overflow)) { context in
+        return TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !overflow)) { context in
             let offset = overflow
                 ? Self.scrollOffset(at: context.date, start: start, textWidth: textWidth,
                                     gap: gap, speed: speed, pause: pause)
@@ -447,7 +728,8 @@ struct MarqueeText: View {
 /// One half of the song title when it spans both wings (artist hidden).
 /// The two halves are adjacent windows onto one continuous line, so letters
 /// jump straight across the camera notch instead of hiding behind it.
-/// A title that fits in one wing stays still on the left.
+/// A title that fits in one wing stays still on the left. With Reduce Motion
+/// on, the title is truncated in the left wing.
 struct SplitTickerSegment: View {
     enum Side { case left, right }
 
@@ -462,10 +744,25 @@ struct SplitTickerSegment: View {
     var pause: Double = 1.6
     private let gap: CGFloat = 28
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        if reduceMotion {
+            Text(side == .left ? text : "")
+                .font(.system(size: size, weight: weight))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(width: segmentWidth, alignment: .leading)
+        } else {
+            ticker
+        }
+    }
+
+    private var ticker: some View {
         let textWidth = MarqueeText.measure(text, size: size, weight: weight)
         let overflow = textWidth > segmentWidth
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !overflow)) { context in
+        return TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !overflow)) { context in
             let offset = overflow
                 ? MarqueeText.scrollOffset(at: context.date, start: start, textWidth: textWidth,
                                            gap: gap, speed: speed, pause: pause)

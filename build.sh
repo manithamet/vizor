@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="2.1"
+VERSION="2.2"
 # Assemble outside iCloud-synced folders: iCloud adds Finder attributes that
 # code signing rejects.
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/vizor-build.XXXXXX")"

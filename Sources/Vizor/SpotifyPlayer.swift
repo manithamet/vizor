@@ -42,6 +42,8 @@ final class SpotifyPlayer: ObservableObject {
     @Published private(set) var isLiked: Bool?             // nil = unknown / can't like
     @Published private(set) var artwork: NSImage?
     @Published private(set) var accent: Color = .white
+    /// Spotify's own volume, 0–100.
+    @Published private(set) var volume: Double = 50
 
     /// Position at `positionDate`; current position is extrapolated while playing.
     private var basePosition: Double = 0
@@ -62,6 +64,10 @@ final class SpotifyPlayer: ObservableObject {
     /// Ignore web/local readbacks for a moment after the user changes a mode,
     /// so the button doesn't flicker back while Spotify catches up.
     private var modeLockUntil = Date.distantPast
+    private var volumeLockUntil = Date.distantPast
+    private var pendingVolume: Int?
+    private var volumeSending = false
+    private var volumeBeforeMute: Double = 50
 
     var isOpenProvider: () -> Bool = { false }
 
@@ -157,7 +163,7 @@ final class SpotifyPlayer: ObservableObject {
             tell application "Spotify"
                 try
                     set t to current track
-                    return {player state as string, name of t, artist of t, album of t, duration of t, player position, id of t, artwork url of t, shuffling, repeating}
+                    return {player state as string, name of t, artist of t, album of t, duration of t, player position, id of t, artwork url of t, shuffling, repeating, sound volume}
                 on error
                     return {player state as string}
                 end try
@@ -168,7 +174,7 @@ final class SpotifyPlayer: ObservableObject {
         guard let d = await AppleScript.run(script), d.numberOfItems >= 1 else { return }
         isRunning = true
         let state = d.atIndex(1)?.stringValue ?? ""
-        guard d.numberOfItems >= 10 else {
+        guard d.numberOfItems >= 11 else {
             if state == "stopped" { isPlaying = false; title = "" }
             return
         }
@@ -183,6 +189,10 @@ final class SpotifyPlayer: ObservableObject {
         if uri != trackURI { trackURI = uri; isLiked = nil }
         let art = d.atIndex(8)?.stringValue ?? ""
         if art != artworkURL { artworkURL = art; loadArtwork(art) }
+
+        if Date() >= volumeLockUntil, let v = d.atIndex(11)?.int32Value {
+            volume = Double(min(max(v, 0), 100))
+        }
 
         if Date() >= modeLockUntil {
             shuffle = d.atIndex(9)?.booleanValue ?? false
@@ -288,6 +298,33 @@ final class SpotifyPlayer: ObservableObject {
             } else {
                 _ = await AppleScript.run("tell application \"Spotify\" to set repeating to \(target != .off)")
             }
+        }
+    }
+
+    /// Sets Spotify's volume. Rapid changes while dragging are coalesced so only
+    /// the latest value is sent once the previous command has finished.
+    func setVolume(_ value: Double) {
+        let level = Int(min(max(value, 0), 100).rounded())
+        volume = Double(level)
+        volumeLockUntil = Date().addingTimeInterval(1.5)
+        pendingVolume = level
+        guard !volumeSending else { return }
+        volumeSending = true
+        Task {
+            while let next = pendingVolume {
+                pendingVolume = nil
+                _ = await AppleScript.run("tell application \"Spotify\" to set sound volume to \(next)")
+            }
+            volumeSending = false
+        }
+    }
+
+    func toggleMute() {
+        if volume > 0 {
+            volumeBeforeMute = volume
+            setVolume(0)
+        } else {
+            setVolume(volumeBeforeMute > 0 ? volumeBeforeMute : 50)
         }
     }
 

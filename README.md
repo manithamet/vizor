@@ -3,8 +3,9 @@
 A lean Spotify player that lives in your MacBook's notch.
 
 - **Closed:** album art, the song title and artist scrolling on either side of the camera (or the title alone across both sides), plus a small visualizer.
-- **Settings:** artist on/off and side, one text colour (album colour, white or custom), text width, scroll speed, album art, visualizer, hide when paused, hover delay, and the menu bar icon. Open them from the gear in the open notch, the V in the menu bar, or by opening Vizor again from Spotlight.
-- **Hover:** opens a player with artwork, a seekable progress bar, shuffle, previous, play/pause, next, repeat (off → all → one) and a heart that adds the song to Liked Songs.
+- **Settings:** artist on/off and side, one text colour (album colour, white or custom), text width, scroll speed, album art, visualizer, hide when paused, hover delay, and the menu bar icon. Settings has General, Appearance and Spotify tabs; open it from the gear in the open player, the V in the menu bar, or by opening Vizor again from Spotlight.
+- **Hover:** the notch grows into a player with artwork, a seekable progress bar, shuffle, previous, play/pause (Liquid Glass on macOS 26+), next, repeat (off → all → one), a heart that adds the song to Liked Songs, and a volume slider (tap the speaker to mute).
+- **Design:** follows Apple's Human Interface Guidelines: the notch stays black like the hardware, glass is used only for controls, motion uses springs and SF Symbols effects, Reduce Motion is respected, and every control has a VoiceOver label.
 - Spotify only. Nothing else: no calendar, shelf, HUDs or other music apps.
 
 ## Build and install
