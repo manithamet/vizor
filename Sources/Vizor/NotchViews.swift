@@ -6,7 +6,7 @@
 //
 //  Design notes (Apple HIG):
 //  - The notch body is solid black so it reads as part of the hardware, like the
-//    Dynamic Island. Liquid Glass is reserved for controls that float above it.
+//    Dynamic Island.
 //  - Motion is physical (springs) and grows out of the camera housing; it is
 //    toned down when Reduce Motion is on.
 //  - Every control has an accessibility label; the two bars act as sliders for
@@ -160,8 +160,7 @@ struct NotchRootView: View {
             // without one it simply fades in and out.
             if phase != .resting || model.hasHardwareNotch {
                 ZStack(alignment: .top) {
-                    NotchBackground(style: phase == .open ? settings.playerStyle : .black,
-                                    solidTop: model.notchHeight / max(size.height, 1))
+                    shape.fill(.black)
 
                     Group {
                         switch phase {
@@ -182,16 +181,6 @@ struct NotchRootView: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .clipShape(shape)
-                .overlay {
-                    // A thin line of light along the curved bottom edge of the glass.
-                    shape.stroke(LinearGradient(stops: [
-                        .init(color: .white.opacity(0), location: 0),
-                        .init(color: .white.opacity(0), location: 0.78),
-                        .init(color: .white.opacity(0.4), location: 1),
-                    ], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                    .opacity(phase == .open && settings.playerStyle == .glass && !NotchBackground.hasLiquidGlass ? 1 : 0)
-                    .allowsHitTesting(false)
-                }
                 .offset(x: phase == .peek ? model.peekOffset : 0)
                 .scaleEffect(model.isHovering && phase == .closed && !reduceMotion ? 1.04 : 1, anchor: .top)
                 .transition(.opacity)
@@ -506,9 +495,7 @@ struct TransportControls: View {
     @State private var backTaps = 0
 
     var body: some View {
-        GlassGroup {
-            buttons.frame(height: 48)
-        }
+        buttons.frame(height: 48)
     }
 
     private var buttons: some View {
@@ -657,7 +644,7 @@ struct VolumeControl: View {
     }
 }
 
-/// The primary control: a Liquid Glass circle on macOS 26 and later.
+/// The primary control, on a soft translucent disc.
 struct PlayPauseButton: View {
     @ObservedObject var player = SpotifyPlayer.shared
     @State private var hovering = false
@@ -672,37 +659,11 @@ struct PlayPauseButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(PressableButtonStyle())
-        .modifier(GlassCircle(hovering: hovering))
+        .background(Circle().fill(.white.opacity(hovering ? 0.2 : 0.14)))
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
         .help(player.isPlaying ? "Pause" : "Play")
         .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
-    }
-}
-
-/// Liquid Glass where available, a soft translucent disc otherwise.
-struct GlassCircle: ViewModifier {
-    var hovering: Bool
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.tint(.white.opacity(hovering ? 0.2 : 0.12)).interactive(), in: Circle())
-        } else {
-            content.background(Circle().fill(.white.opacity(hovering ? 0.2 : 0.14)))
-        }
-    }
-}
-
-/// Groups glass shapes so they blend and morph together (macOS 26+).
-struct GlassGroup<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 16) { content }
-        } else {
-            content
-        }
     }
 }
 
@@ -824,99 +785,13 @@ struct ProgressScrubber: View {
     }
 }
 
-// MARK: - Glass background
-
-/// The notch's fill. Closed it's solid black, like the hardware. Open with the
-/// Glass style, it stays black across the camera strip and becomes Liquid Glass
-/// below, showing more of the glass towards the bottom.
-struct NotchBackground: View {
-    /// `.black` when closed or hidden, otherwise the chosen player style.
-    var style: VizorSettings.PlayerStyle
-    /// Fraction of the height (from the top) that stays solid black.
-    var solidTop: CGFloat
-
-    var body: some View {
-        ZStack {
-            if #available(macOS 26.0, *) {
-                LiquidGlassBackdrop()
-                    .opacity(style == .glass ? 1 : 0)
-            }
-            BehindWindowBlur()
-                // Fallback before macOS 26, where native Liquid Glass isn't available.
-                .opacity(style == .glass && !Self.hasLiquidGlass ? 1 : 0)
-            // Solid black across the camera strip, thinning below it so the glass
-            // (and its edge light) shows more towards the bottom.
-            LinearGradient(stops: style == .glass && Self.hasLiquidGlass ? [
-                .init(color: .black, location: 0),
-                .init(color: .black, location: solidTop),
-                .init(color: .black.opacity(0.4), location: 0.5),
-                .init(color: .black.opacity(0), location: 0.92),
-            ] : [
-                .init(color: .black, location: 0),
-                .init(color: .black, location: solidTop),
-                .init(color: .black.opacity(0.55), location: 0.5),
-                .init(color: .black.opacity(0.26), location: 1),
-            ], startPoint: .top, endPoint: .bottom)
-            Color.black
-                .opacity(style == .black ? 1 : 0)
-        }
-    }
-
-    static var hasLiquidGlass: Bool {
-        if #available(macOS 26.0, *) { return true }
-        return false
-    }
-}
-
-/// Apple's native Liquid Glass (macOS 26+): refracts and reflects what's behind
-/// the window, adapts its tone, and draws light along its edges. Its top corners
-/// sit above the screen edge, so only the rounded bottom corners show, matching
-/// the notch shape; it's inset to the shape's body below the top curves.
-@available(macOS 26.0, *)
-struct LiquidGlassBackdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let container = NSView()
-        let glass = NSGlassEffectView()
-        glass.style = .regular
-        glass.cornerRadius = NotchModel.openBottomRadius
-        // A dark tint keeps light text readable on bright wallpapers.
-        glass.tintColor = NSColor.black.withAlphaComponent(0.32)
-        if #available(macOS 27.0, *) { glass.effectIsInteractive = false }
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(glass)
-        let inset = NotchModel.openTopRadius
-        NSLayoutConstraint.activate([
-            glass.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: inset),
-            glass.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -inset),
-            glass.topAnchor.constraint(equalTo: container.topAnchor, constant: -(NotchModel.openBottomRadius + 10)),
-            glass.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
-        return container
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {}
-}
-
-/// macOS's own frosted material, blurring whatever is behind the window.
-struct BehindWindowBlur: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
 // MARK: - Waveform progress
 
 /// Song progress, drawn as a waveform or a classic bar (Settings → Appearance).
 /// Waveform: played lines run in a gradient from a deeper to a lighter shade of
 /// the text colour; the lines around the playhead gently move while music plays,
 /// each with its own soft glow that rises and falls with it. The elapsed time
-/// can ride above the playhead in a glass pill, or sit at the left.
+/// can ride above the playhead in a small pill, or sit at the left.
 struct WaveformScrubber: View {
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var model = NotchModel.shared
@@ -1110,7 +985,7 @@ struct ClassicBar: View {
     }
 }
 
-/// The elapsed time in a glass pill whose point flows out of it (one shape,
+/// The elapsed time in a pill whose point flows out of it (one shape,
 /// one colour) and touches the playhead.
 struct TimePill: View {
     let text: String
@@ -1126,7 +1001,8 @@ struct TimePill: View {
             .foregroundStyle(.white)
             .frame(width: Self.width, height: Self.pillHeight)
             .padding(.bottom, Self.pointHeight)
-            .modifier(GlassPill(shape: PillWithPoint(pillHeight: Self.pillHeight)))
+            .background(PillWithPoint(pillHeight: Self.pillHeight).fill(.white.opacity(0.17)))
+            .overlay(PillWithPoint(pillHeight: Self.pillHeight).stroke(.white.opacity(0.22), lineWidth: 0.75))
             .allowsHitTesting(false)
     }
 }
@@ -1158,20 +1034,6 @@ struct PillWithPoint: Shape {
                  startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
         p.closeSubpath()
         return p
-    }
-}
-
-struct GlassPill<S: Shape>: ViewModifier {
-    var shape: S
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.tint(.white.opacity(0.1)), in: shape)
-        } else {
-            content
-                .background(shape.fill(.white.opacity(0.17)))
-                .overlay(shape.stroke(.white.opacity(0.22), lineWidth: 0.75))
-        }
     }
 }
 

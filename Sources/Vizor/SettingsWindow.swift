@@ -53,13 +53,6 @@ final class VizorSettings: ObservableObject {
         }
     }
 
-    /// What the open player is made of below the camera strip.
-    enum PlayerStyle: String, CaseIterable, Identifiable {
-        case glass, black
-        var id: String { rawValue }
-        var label: String { rawValue.capitalized }
-    }
-
     /// How song progress is drawn in the open player.
     enum ProgressStyle: String, CaseIterable, Identifiable {
         case waveform, bar
@@ -83,7 +76,6 @@ final class VizorSettings: ObservableObject {
     @Published var hideWhenPaused: Bool { didSet { defaults.set(hideWhenPaused, forKey: "hideWhenPaused") } }
     @Published var hoverDelay: HoverDelay { didSet { defaults.set(hoverDelay.rawValue, forKey: "hoverDelay") } }
     @Published var volumeSide: VolumeSide { didSet { defaults.set(volumeSide.rawValue, forKey: "volumeSide") } }
-    @Published var playerStyle: PlayerStyle { didSet { defaults.set(playerStyle.rawValue, forKey: "playerStyle") } }
     @Published var progressStyle: ProgressStyle { didSet { defaults.set(progressStyle.rawValue, forKey: "progressStyle") } }
     @Published var playheadGlow: Bool { didSet { defaults.set(playheadGlow, forKey: "playheadGlow") } }
     @Published var timeAbovePlayhead: Bool { didSet { defaults.set(timeAbovePlayhead, forKey: "timeAbovePlayhead") } }
@@ -97,7 +89,7 @@ final class VizorSettings: ObservableObject {
             "hideWhenPaused": false, "hoverDelay": HoverDelay.short.rawValue,
             "showArtist": true, "artistSide": ArtistSide.right.rawValue,
             "volumeSide": VolumeSide.right.rawValue,
-            "playerStyle": PlayerStyle.glass.rawValue, "progressStyle": ProgressStyle.waveform.rawValue,
+            "progressStyle": ProgressStyle.waveform.rawValue,
             "playheadGlow": true, "timeAbovePlayhead": true, "likeBurst": true, "vividAlbumColour": true,
         ])
         // Earlier versions had a two-way "Album colour / White" setting.
@@ -119,7 +111,7 @@ final class VizorSettings: ObservableObject {
         hideWhenPaused = defaults.bool(forKey: "hideWhenPaused")
         hoverDelay = HoverDelay(rawValue: defaults.string(forKey: "hoverDelay") ?? "") ?? .short
         volumeSide = VolumeSide(rawValue: defaults.string(forKey: "volumeSide") ?? "") ?? .right
-        playerStyle = PlayerStyle(rawValue: defaults.string(forKey: "playerStyle") ?? "") ?? .glass
+        defaults.removeObject(forKey: "playerStyle")   // the Glass/Black option was removed
         progressStyle = ProgressStyle(rawValue: defaults.string(forKey: "progressStyle") ?? "") ?? .waveform
         playheadGlow = defaults.bool(forKey: "playheadGlow")
         timeAbovePlayhead = defaults.bool(forKey: "timeAbovePlayhead")
@@ -299,10 +291,6 @@ struct AppearancePane: View {
             }
 
             Section("Player") {
-                Picker("Background", selection: $settings.playerStyle) {
-                    ForEach(VizorSettings.PlayerStyle.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
                 Picker("Progress", selection: $settings.progressStyle) {
                     ForEach(VizorSettings.ProgressStyle.allCases) { Text($0.label).tag($0) }
                 }
@@ -311,13 +299,6 @@ struct AppearancePane: View {
                     .disabled(settings.progressStyle != .waveform)
                 Toggle("Time above the playhead", isOn: $settings.timeAbovePlayhead)
                 Toggle("Like animation", isOn: $settings.likeBurst)
-                Text({
-                    switch settings.playerStyle {
-                    case .glass: return "Apple's Liquid Glass below the camera strip: it bends and reflects your desktop, with light along its edges."
-                    case .black: return "Solid black, like the closed notch."
-                    }
-                }())
-                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Volume side", selection: $settings.volumeSide) {
                     ForEach(VizorSettings.VolumeSide.allCases) { Text($0.label).tag($0) }
                 }
