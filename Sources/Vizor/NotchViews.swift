@@ -29,7 +29,7 @@ final class NotchModel: ObservableObject {
     @Published var hasHardwareNotch = true
 
     static let openWidth: CGFloat = 460
-    static let openContentHeight: CGFloat = 200
+    static let openContentHeight: CGFloat = 224
     /// Inward curve where the shape meets the top of the screen.
     static let closedTopRadius: CGFloat = 6
     static let openTopRadius: CGFloat = 12
@@ -154,7 +154,8 @@ struct NotchRootView: View {
             // without one it simply fades in and out.
             if phase != .resting || model.hasHardwareNotch {
                 ZStack(alignment: .top) {
-                    shape.fill(.black)
+                    NotchBackground(open: phase == .open,
+                                    solidTop: model.notchHeight / max(size.height, 1))
 
                     Group {
                         switch phase {
@@ -175,6 +176,16 @@ struct NotchRootView: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .clipShape(shape)
+                .overlay {
+                    // A thin line of light along the curved bottom edge of the glass.
+                    shape.stroke(LinearGradient(stops: [
+                        .init(color: .white.opacity(0), location: 0),
+                        .init(color: .white.opacity(0), location: 0.4),
+                        .init(color: .white.opacity(0.32), location: 1),
+                    ], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                    .opacity(phase == .open ? 1 : 0)
+                    .allowsHitTesting(false)
+                }
                 .offset(x: phase == .peek ? model.peekOffset : 0)
                 .scaleEffect(model.isHovering && phase == .closed && !reduceMotion ? 1.04 : 1, anchor: .top)
                 .shadow(color: .black.opacity(phase == .open ? 0.5 : 0), radius: 18, y: 8)
@@ -366,8 +377,8 @@ struct OpenPlayerView: View {
                 LikeButton(edgeWidth: Self.likeWidth)
             }
 
-            ProgressScrubber()
-                .padding(.top, 16)
+            WaveformScrubber()
+                .padding(.top, 12)
 
             TransportControls()
                 .padding(.top, 10)
@@ -419,12 +430,15 @@ struct LikeButton: View {
     var edgeWidth: CGFloat
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var web = SpotifyWeb.shared
+    @ObservedObject var model = NotchModel.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bursts = 0
 
     var body: some View {
         let liked = player.isLiked == true
         ControlButton(
             symbol: liked ? "heart.fill" : "heart", size: 16,
-            tint: liked ? spotifyGreen : (web.isConnected ? .white.opacity(0.85) : .white.opacity(0.35)),
+            tint: liked ? model.colour : (web.isConnected ? .white.opacity(0.85) : .white.opacity(0.35)),
             label: liked ? "Remove from Liked Songs"
                 : (web.isConnected ? "Add to Liked Songs" : "Connect Spotify to like songs"),
             box: CGSize(width: edgeWidth + ControlButton.glyphPad, height: 32),
@@ -435,9 +449,46 @@ struct LikeButton: View {
                 SetupWindowController.shared.show()
             }
         }
+        .overlay { HeartBurst(trigger: bursts, colour: model.colour) }
         .padding(.trailing, -ControlButton.glyphPad)
         .contentTransition(.symbolEffect(.replace))
         .symbolEffect(.bounce, value: liked)
+        .onChange(of: liked) { _, nowLiked in
+            if nowLiked && !reduceMotion { bursts += 1 }
+        }
+    }
+}
+
+/// Sparks and a ring that fly out from the heart when a song is liked.
+struct HeartBurst: View {
+    let trigger: Int
+    let colour: Color
+    @State private var progress: CGFloat = 1   // 0 = just liked, 1 = finished (invisible)
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(colour.opacity(0.55), lineWidth: 1.5)
+                .frame(width: 14 + 24 * progress, height: 14 + 24 * progress)
+            ForEach(0..<7, id: \.self) { i in
+                let angle = Double(i) / 7 * 2 * .pi - .pi / 2
+                Circle()
+                    .fill(colour)
+                    .frame(width: i % 2 == 0 ? 5 : 4, height: i % 2 == 0 ? 5 : 4)
+                    .offset(x: cos(angle) * (8 + 14 * progress), y: sin(angle) * (8 + 14 * progress))
+            }
+        }
+        .opacity(Double(1 - progress))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: trigger) {
+            var reset = Transaction()
+            reset.disablesAnimations = true
+            withTransaction(reset) { progress = 0 }
+            DispatchQueue.main.async {
+                withAnimation(.easeOut(duration: 0.6)) { progress = 1 }
+            }
+        }
     }
 }
 
@@ -765,6 +816,187 @@ struct ProgressScrubber: View {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let s = Int(seconds)
         return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+// MARK: - Glass background
+
+/// The notch's fill. Closed it's solid black, like the hardware. Open, it stays
+/// black across the camera strip and turns into frosted glass below, so your
+/// desktop shows through more towards the bottom.
+struct NotchBackground: View {
+    var open: Bool
+    /// Fraction of the height (from the top) that stays solid black.
+    var solidTop: CGFloat
+
+    var body: some View {
+        ZStack {
+            BehindWindowBlur()
+                .opacity(open ? 1 : 0)
+            LinearGradient(stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: solidTop),
+                .init(color: .black.opacity(0.72), location: 0.5),
+                .init(color: .black.opacity(0.5), location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+            Color.black
+                .opacity(open ? 0 : 1)
+        }
+    }
+}
+
+/// macOS's own frosted material, blurring whatever is behind the window.
+struct BehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+// MARK: - Waveform progress
+
+/// Song progress drawn as a waveform: played lines in the text colour, the rest
+/// dim, and the lines around the playhead gently moving while music plays.
+/// The elapsed time rides above the playhead in a small glass pill.
+struct WaveformScrubber: View {
+    @ObservedObject var player = SpotifyPlayer.shared
+    @ObservedObject var model = NotchModel.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragFraction: Double?
+    @State private var hovering = false
+
+    static let lineCount = 64
+    static let lineWidth: CGFloat = 2
+    static let waveHeight: CGFloat = 14
+    static let pillArea: CGFloat = 25
+
+    var body: some View {
+        let animating = player.isPlaying && !reduceMotion
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animating && dragFraction == nil)) { context in
+            let duration = max(player.duration, 1)
+            let fraction = dragFraction ?? min(player.position(at: context.date) / duration, 1)
+            let time = context.date.timeIntervalSinceReferenceDate
+            VStack(spacing: 4) {
+                GeometryReader { geo in
+                    let width = max(geo.size.width, 1)
+                    let playX = width * fraction
+                    ZStack(alignment: .topLeading) {
+                        TimePill(text: ProgressScrubber.format(fraction * player.duration))
+                            .position(x: min(max(playX, 22), width - 22), y: 10)
+                        Canvas { ctx, size in
+                            drawWave(ctx, size: size, playX: playX, time: time, animating: animating)
+                        }
+                        .frame(width: width, height: Self.waveHeight)
+                        .offset(y: Self.pillArea)
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { dragFraction = min(max($0.location.x / width, 0), 1) }
+                            .onEnded {
+                                player.seek(to: min(max($0.location.x / width, 0), 1) * player.duration)
+                                dragFraction = nil
+                            }
+                    )
+                }
+                .frame(height: Self.pillArea + Self.waveHeight)
+                HStack {
+                    Spacer()
+                    Text("-" + ProgressScrubber.format(max(0, player.duration - fraction * player.duration)))
+                }
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.5))
+            }
+        }
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Playback position")
+        .accessibilityValue("\(ProgressScrubber.format(player.position())) of \(ProgressScrubber.format(player.duration))")
+        .accessibilityAdjustableAction { direction in
+            let step: Double = direction == .increment ? 10 : -10
+            player.seek(to: min(max(player.position() + step, 0), player.duration))
+        }
+    }
+
+    private func drawWave(_ ctx: GraphicsContext, size: CGSize, playX: CGFloat, time: Double, animating: Bool) {
+        let n = Self.lineCount
+        let step = (size.width - Self.lineWidth) / CGFloat(n - 1)
+        let seed = Self.seed(for: player.trackURI)
+        let playIndex = Int((playX / max(size.width, 1)) * CGFloat(n - 1))
+        let played = GraphicsContext.Shading.color(model.colour)
+        let unplayed = GraphicsContext.Shading.color(.white.opacity(hovering || dragFraction != nil ? 0.38 : 0.25))
+        for i in 0..<n {
+            let x = CGFloat(i) * step
+            // Each song gets its own stable "waveform" shape.
+            var level = 0.3 + 0.7 * abs(sin(Double(i) * 1.7 + seed) * cos(Double(i) * 0.37 + seed * 0.5))
+            // Lines around the playhead stand taller and breathe with the music.
+            let distance = abs(i - playIndex)
+            if distance <= 5 {
+                let near = 1 - Double(distance) / 6
+                level += 0.25 * near
+                if animating { level += 0.2 * near * sin(time * 6 + Double(i) * 0.9) }
+            }
+            let h = max(3, min(Self.waveHeight, Self.waveHeight * CGFloat(level)))
+            let rect = CGRect(x: x, y: (size.height - h) / 2, width: Self.lineWidth, height: h)
+            ctx.fill(Path(roundedRect: rect, cornerRadius: Self.lineWidth / 2),
+                     with: x + Self.lineWidth / 2 <= playX ? played : unplayed)
+        }
+    }
+
+    /// A stable number per track, so its waveform keeps the same shape.
+    private static func seed(for uri: String) -> Double {
+        var hash: UInt64 = 5381
+        for byte in uri.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
+        return Double(hash % 10_000) / 1_000
+    }
+}
+
+/// The elapsed time in a small glass pill with a pointer to the playhead.
+struct TimePill: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(text)
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .modifier(GlassPill())
+            Triangle()
+                .fill(.white.opacity(0.22))
+                .frame(width: 8, height: 4)
+        }
+        .fixedSize()
+        .allowsHitTesting(false)
+    }
+}
+
+struct GlassPill: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.tint(.white.opacity(0.1)), in: Capsule())
+        } else {
+            content
+                .background(Capsule().fill(.white.opacity(0.16)))
+                .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.75))
+        }
+    }
+}
+
+struct Triangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        p.closeSubpath()
+        return p
     }
 }
 
