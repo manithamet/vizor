@@ -29,7 +29,7 @@ final class NotchModel: ObservableObject {
     @Published var hasHardwareNotch = true
 
     static let openWidth: CGFloat = 460
-    static let openContentHeight: CGFloat = 186
+    static let openContentHeight: CGFloat = 200
     /// Inward curve where the shape meets the top of the screen.
     static let closedTopRadius: CGFloat = 6
     static let openTopRadius: CGFloat = 12
@@ -247,16 +247,23 @@ struct OpenPlayerView: View {
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var settings = VizorSettings.shared
 
+    /// One inset for everything: art, progress bar and the outermost icons all
+    /// line up with it on both sides.
+    static let inset: CGFloat = 22
+    static let bottomInset: CGFloat = 20
     private static let artSize: CGFloat = 64
-    private static let horizontalPadding: CGFloat = 20
-    private static let likeWidth: CGFloat = 32
+    private static let rowSpacing: CGFloat = 14
+    private static let likeWidth: CGFloat = 24
+    /// Exactly what's left of the row, so nothing overflows into the margins.
     private static var textWidth: CGFloat {
-        NotchModel.openWidth - 2 * horizontalPadding - artSize - 14 - 8 - likeWidth
+        NotchModel.openWidth - 2 * inset - artSize - 2 * rowSpacing - likeWidth
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 14) {
+            // Art on the left inset, heart on the right; the flexible gap absorbs
+            // any extra width so neither drifts off the inset.
+            HStack(alignment: .center, spacing: 0) {
                 ArtworkView(size: Self.artSize, radius: 12)
                     .matchedGeometryEffect(id: "artwork", in: hero)
                     .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
@@ -266,35 +273,40 @@ struct OpenPlayerView: View {
                     MarqueeText(text: player.artist, size: 13, weight: .regular,
                                 color: model.colour, width: Self.textWidth)
                 }
-                Spacer(minLength: 8)
-                LikeButton()
-                    .frame(width: Self.likeWidth)
+                .frame(width: Self.textWidth, alignment: .leading)
+                .padding(.leading, Self.rowSpacing)
+                Spacer(minLength: Self.rowSpacing)
+                LikeButton(edgeWidth: Self.likeWidth)
             }
 
             ProgressScrubber()
-                .padding(.top, 14)
+                .padding(.top, 16)
 
             TransportControls()
-                .padding(.top, 8)
+                .padding(.top, 10)
         }
-        .padding(.horizontal, Self.horizontalPadding)
-        .padding(.top, model.notchHeight + 12)
-        .padding(.bottom, 16)
+        .padding(.horizontal, Self.inset)
+        .padding(.top, model.notchHeight + 14)
+        .padding(.bottom, Self.bottomInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .topTrailing) {
-            // Sits in the menu-bar strip to the right of the camera housing.
+            // Sits in the menu-bar strip to the right of the camera housing,
+            // its icon lined up with the inset like everything below it.
             ControlButton(symbol: "gearshape.fill", size: 12, tint: .white.opacity(0.5),
                           label: "Vizor Settings",
-                          box: CGSize(width: 28, height: min(model.notchHeight, 28))) {
+                          box: CGSize(width: 28, height: min(model.notchHeight, 28)),
+                          alignment: .trailing) {
                 SettingsWindowController.shared.show()
             }
             .frame(height: model.notchHeight)
-            .padding(.trailing, 16)
+            .padding(.trailing, Self.inset - ControlButton.glyphPad)
         }
     }
 }
 
 struct LikeButton: View {
+    /// Layout width; the heart's right edge sits exactly on its trailing edge.
+    var edgeWidth: CGFloat
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var web = SpotifyWeb.shared
 
@@ -305,10 +317,12 @@ struct LikeButton: View {
             tint: liked ? spotifyGreen : (web.isConnected ? .white.opacity(0.85) : .white.opacity(0.35)),
             label: liked ? "Remove from Liked Songs"
                 : (web.isConnected ? "Add to Liked Songs" : "Connect Spotify to like songs"),
-            box: CGSize(width: 32, height: 32)
+            box: CGSize(width: edgeWidth + ControlButton.glyphPad, height: 32),
+            alignment: .trailing
         ) {
             if !player.toggleLike() { SetupWindowController.shared.show() }
         }
+        .padding(.trailing, -ControlButton.glyphPad)
         .contentTransition(.symbolEffect(.replace))
         .symbolEffect(.bounce, value: liked)
     }
@@ -326,11 +340,9 @@ struct TransportControls: View {
 
     var body: some View {
         GlassGroup {
+            // Swap rather than fade: the play button's glass is drawn by the
+            // glass group, so it has to leave the view to disappear.
             ZStack {
-                buttons
-                    .opacity(volumeOpen ? 0 : 1)
-                    .scaleEffect(volumeOpen && !reduceMotion ? 0.94 : 1)
-                    .allowsHitTesting(!volumeOpen)
                 if volumeOpen {
                     VolumeCapsule()
                         .transition(reduceMotion ? .opacity
@@ -338,8 +350,13 @@ struct TransportControls: View {
                         .onHover { inside in
                             if inside { collapseTask?.cancel() } else { scheduleCollapse() }
                         }
+                } else {
+                    buttons
+                        .transition(reduceMotion ? .opacity
+                                    : .opacity.combined(with: .scale(scale: 0.94)))
                 }
             }
+            .frame(height: 48)
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.8),
                    value: volumeOpen)
@@ -350,7 +367,8 @@ struct TransportControls: View {
         HStack(spacing: 0) {
             ControlButton(symbol: "shuffle", size: 14,
                           tint: player.shuffle ? spotifyGreen : .white.opacity(0.55),
-                          label: player.shuffle ? "Turn off shuffle" : "Shuffle") {
+                          label: player.shuffle ? "Turn off shuffle" : "Shuffle",
+                          alignment: .leading) {
                 player.toggleShuffle()
             }
             Spacer()
@@ -377,13 +395,14 @@ struct TransportControls: View {
             Spacer()
             speakerButton
         }
-        .padding(.horizontal, 6)
+        // Outer icons sit exactly on the inset, in line with the progress bar.
+        .padding(.horizontal, -ControlButton.glyphPad)
     }
 
     /// Tap mutes; pointing at it opens the volume slider.
     private var speakerButton: some View {
         ControlButton(symbol: VolumeCapsule.symbol(for: player.volume / 100), size: 14,
-                      tint: .white.opacity(0.55), label: "Volume") {
+                      tint: .white.opacity(0.55), label: "Volume", alignment: .trailing) {
             player.toggleMute()
         }
         .contentTransition(.symbolEffect(.replace))
@@ -558,17 +577,23 @@ struct ControlButton: View {
     var tint: Color = .white
     var label: String
     var box = CGSize(width: 36, height: 32)
+    /// Where the icon sits in its box; edge buttons align to the inset.
+    var alignment: Alignment = .center
     let action: () -> Void
     @State private var hovering = false
+
+    /// Space between an icon and its hover disc.
+    static let glyphPad: CGFloat = 7
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: box.width, height: box.height)
+                .padding(Self.glyphPad)
                 .background(Circle().fill(.white.opacity(hovering ? 0.12 : 0)))
-                .contentShape(Circle())
+                .frame(width: box.width, height: box.height, alignment: alignment)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())
         .help(label)
