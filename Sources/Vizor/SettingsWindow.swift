@@ -53,6 +53,20 @@ final class VizorSettings: ObservableObject {
         }
     }
 
+    /// What the open player is made of below the camera strip.
+    enum PlayerStyle: String, CaseIterable, Identifiable {
+        case glass, black
+        var id: String { rawValue }
+        var label: String { rawValue.capitalized }
+    }
+
+    /// How song progress is drawn in the open player.
+    enum ProgressStyle: String, CaseIterable, Identifiable {
+        case waveform, bar
+        var id: String { rawValue }
+        var label: String { rawValue.capitalized }
+    }
+
     static let defaultCustomColourHex = "#1DB954"
 
     private let defaults = UserDefaults.standard
@@ -69,6 +83,12 @@ final class VizorSettings: ObservableObject {
     @Published var hideWhenPaused: Bool { didSet { defaults.set(hideWhenPaused, forKey: "hideWhenPaused") } }
     @Published var hoverDelay: HoverDelay { didSet { defaults.set(hoverDelay.rawValue, forKey: "hoverDelay") } }
     @Published var volumeSide: VolumeSide { didSet { defaults.set(volumeSide.rawValue, forKey: "volumeSide") } }
+    @Published var playerStyle: PlayerStyle { didSet { defaults.set(playerStyle.rawValue, forKey: "playerStyle") } }
+    @Published var progressStyle: ProgressStyle { didSet { defaults.set(progressStyle.rawValue, forKey: "progressStyle") } }
+    @Published var playheadGlow: Bool { didSet { defaults.set(playheadGlow, forKey: "playheadGlow") } }
+    @Published var timeAbovePlayhead: Bool { didSet { defaults.set(timeAbovePlayhead, forKey: "timeAbovePlayhead") } }
+    @Published var likeBurst: Bool { didSet { defaults.set(likeBurst, forKey: "likeBurst") } }
+    @Published var vividAlbumColour: Bool { didSet { defaults.set(vividAlbumColour, forKey: "vividAlbumColour") } }
 
     private init() {
         defaults.register(defaults: [
@@ -77,6 +97,8 @@ final class VizorSettings: ObservableObject {
             "hideWhenPaused": false, "hoverDelay": HoverDelay.short.rawValue,
             "showArtist": true, "artistSide": ArtistSide.right.rawValue,
             "volumeSide": VolumeSide.right.rawValue,
+            "playerStyle": PlayerStyle.glass.rawValue, "progressStyle": ProgressStyle.waveform.rawValue,
+            "playheadGlow": true, "timeAbovePlayhead": true, "likeBurst": true, "vividAlbumColour": true,
         ])
         // Earlier versions had a two-way "Album colour / White" setting.
         if defaults.object(forKey: "textColour") == nil {
@@ -97,6 +119,12 @@ final class VizorSettings: ObservableObject {
         hideWhenPaused = defaults.bool(forKey: "hideWhenPaused")
         hoverDelay = HoverDelay(rawValue: defaults.string(forKey: "hoverDelay") ?? "") ?? .short
         volumeSide = VolumeSide(rawValue: defaults.string(forKey: "volumeSide") ?? "") ?? .right
+        playerStyle = PlayerStyle(rawValue: defaults.string(forKey: "playerStyle") ?? "") ?? .glass
+        progressStyle = ProgressStyle(rawValue: defaults.string(forKey: "progressStyle") ?? "") ?? .waveform
+        playheadGlow = defaults.bool(forKey: "playheadGlow")
+        timeAbovePlayhead = defaults.bool(forKey: "timeAbovePlayhead")
+        likeBurst = defaults.bool(forKey: "likeBurst")
+        vividAlbumColour = defaults.bool(forKey: "vividAlbumColour")
     }
 
     // MARK: - Colour storage (#RRGGBB in sRGB)
@@ -248,7 +276,9 @@ struct AppearancePane: View {
                 if settings.textColour == .custom {
                     ColorPicker("Custom colour", selection: $settings.customColour, supportsOpacity: false)
                 }
-                Text("Used for the song title and artist, the visualizer, and the progress bar.")
+                Toggle("Vivid album colours", isOn: $settings.vividAlbumColour)
+                    .disabled(settings.textColour != .album)
+                Text("Used for the song title and artist, the visualizer, and the progress bar. Vivid brightens the colour taken from album art so it always reads clearly.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -259,6 +289,22 @@ struct AppearancePane: View {
             }
 
             Section("Player") {
+                Picker("Background", selection: $settings.playerStyle) {
+                    ForEach(VizorSettings.PlayerStyle.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Progress", selection: $settings.progressStyle) {
+                    ForEach(VizorSettings.ProgressStyle.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Toggle("Glow around the playhead", isOn: $settings.playheadGlow)
+                    .disabled(settings.progressStyle != .waveform)
+                Toggle("Time above the playhead", isOn: $settings.timeAbovePlayhead)
+                Toggle("Like animation", isOn: $settings.likeBurst)
+                Text(settings.playerStyle == .glass
+                     ? "Glass lets your desktop show through below the camera strip."
+                     : "Solid black, like the closed notch.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Volume side", selection: $settings.volumeSide) {
                     ForEach(VizorSettings.VolumeSide.allCases) { Text($0.label).tag($0) }
                 }

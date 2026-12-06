@@ -63,11 +63,14 @@ final class NotchWindowController {
 
         // Settings that change the notch's size need a new window frame.
         let settings = VizorSettings.shared
-        Publishers.Merge3(
-            settings.$marqueeWidth.map { _ in () },
-            settings.$showAlbumArt.map { _ in () },
-            settings.$showVisualizer.map { _ in () }
-        )
+        Publishers.MergeMany([
+            settings.$marqueeWidth.map { _ in () }.eraseToAnyPublisher(),
+            settings.$showAlbumArt.map { _ in () }.eraseToAnyPublisher(),
+            settings.$showVisualizer.map { _ in () }.eraseToAnyPublisher(),
+            // The open player's height depends on these.
+            settings.$progressStyle.map { _ in () }.eraseToAnyPublisher(),
+            settings.$timeAbovePlayhead.map { _ in () }.eraseToAnyPublisher(),
+        ])
         .receive(on: RunLoop.main)
         .sink { [weak self] in self?.layout() }
         .store(in: &cancellables)

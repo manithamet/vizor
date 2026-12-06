@@ -29,7 +29,13 @@ final class NotchModel: ObservableObject {
     @Published var hasHardwareNotch = true
 
     static let openWidth: CGFloat = 460
-    static let openContentHeight: CGFloat = 218
+    /// Everything in the open player except the progress section:
+    /// 14 top + 64 art row + 10 + 48 controls + 20 bottom.
+    static let openFixedHeight: CGFloat = 156
+    var openContentHeight: CGFloat {
+        Self.openFixedHeight + WaveformScrubber.sectionHeight(style: settings.progressStyle,
+                                                             timeAbove: settings.timeAbovePlayhead)
+    }
     /// Inward curve where the shape meets the top of the screen.
     static let closedTopRadius: CGFloat = 6
     static let openTopRadius: CGFloat = 12
@@ -50,7 +56,7 @@ final class NotchModel: ObservableObject {
     }
     var openSize: CGSize {
         CGSize(width: max(Self.openWidth, closedSize.width) + 2 * Self.openTopRadius,
-               height: notchHeight + Self.openContentHeight)
+               height: notchHeight + openContentHeight)
     }
     /// Tucked exactly behind the camera housing, so it's invisible.
     var restingSize: CGSize { CGSize(width: notchWidth, height: notchHeight) }
@@ -85,7 +91,7 @@ final class NotchModel: ObservableObject {
     /// The chosen text colour: song title, artist, visualizer and bars.
     var colour: Color {
         switch settings.textColour {
-        case .album: return player.accent
+        case .album: return settings.vividAlbumColour ? player.accent : player.accentPlain
         case .white: return .white
         case .custom: return settings.customColour
         }
@@ -154,7 +160,7 @@ struct NotchRootView: View {
             // without one it simply fades in and out.
             if phase != .resting || model.hasHardwareNotch {
                 ZStack(alignment: .top) {
-                    NotchBackground(open: phase == .open,
+                    NotchBackground(open: phase == .open && settings.playerStyle == .glass,
                                     solidTop: model.notchHeight / max(size.height, 1))
 
                     Group {
@@ -183,7 +189,7 @@ struct NotchRootView: View {
                         .init(color: .white.opacity(0), location: 0.78),
                         .init(color: .white.opacity(0.4), location: 1),
                     ], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                    .opacity(phase == .open ? 1 : 0)
+                    .opacity(phase == .open && settings.playerStyle == .glass ? 1 : 0)
                     .allowsHitTesting(false)
                 }
                 .offset(x: phase == .peek ? model.peekOffset : 0)
@@ -378,7 +384,7 @@ struct OpenPlayerView: View {
             }
 
             WaveformScrubber()
-                .padding(.top, 2)
+                .padding(.top, WaveformScrubber.topPadding(timeAbove: settings.timeAbovePlayhead))
 
             TransportControls()
                 .padding(.top, 10)
@@ -454,7 +460,7 @@ struct LikeButton: View {
         .contentTransition(.symbolEffect(.replace))
         .symbolEffect(.bounce, value: liked)
         .onChange(of: liked) { _, nowLiked in
-            if nowLiked && !reduceMotion { bursts += 1 }
+            if nowLiked && !reduceMotion && VizorSettings.shared.likeBurst { bursts += 1 }
         }
     }
 }
@@ -860,13 +866,15 @@ struct BehindWindowBlur: NSViewRepresentable {
 
 // MARK: - Waveform progress
 
-/// Song progress drawn as a waveform. Played lines run in a gradient from a
-/// deeper to a lighter shade of the text colour, brightest at the playhead,
-/// where the lines glow and gently move while music plays. The rest are dim.
-/// The elapsed time rides above the playhead in a small glass pill.
+/// Song progress, drawn as a waveform or a classic bar (Settings → Appearance).
+/// Waveform: played lines run in a gradient from a deeper to a lighter shade of
+/// the text colour; the lines around the playhead gently move while music plays,
+/// each with its own soft glow that rises and falls with it. The elapsed time
+/// can ride above the playhead in a glass pill, or sit at the left.
 struct WaveformScrubber: View {
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var model = NotchModel.shared
+    @ObservedObject var settings = VizorSettings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragFraction: Double?
     @State private var hovering = false
@@ -874,11 +882,30 @@ struct WaveformScrubber: View {
     static let lineCount = 84
     static let lineWidth: CGFloat = 2
     static let waveHeight: CGFloat = 20
-    /// Room above the waveform for the pill and its point.
+    static let barHeight: CGFloat = 12
+    /// Room above the track for the pill and its point.
     static let pillArea: CGFloat = 24
+    /// Extra room around the waveform so its glow is never cut off.
+    private static let glowRoom: CGFloat = 10
+    private static let timesHeight: CGFloat = 16   // 4 spacing + 12 label
+
+    static func topPadding(timeAbove: Bool) -> CGFloat { timeAbove ? 2 : 14 }
+
+    static func trackHeight(_ style: VizorSettings.ProgressStyle) -> CGFloat {
+        style == .waveform ? waveHeight : barHeight
+    }
+
+    /// Height of the whole progress section, so the player can size itself.
+    static func sectionHeight(style: VizorSettings.ProgressStyle, timeAbove: Bool) -> CGFloat {
+        topPadding(timeAbove: timeAbove) + (timeAbove ? pillArea : 0) + trackHeight(style) + timesHeight
+    }
 
     var body: some View {
-        let animating = player.isPlaying && !reduceMotion
+        let style = settings.progressStyle
+        let timeAbove = settings.timeAbovePlayhead
+        let pillArea = timeAbove ? Self.pillArea : 0
+        let trackHeight = Self.trackHeight(style)
+        let animating = style == .waveform && player.isPlaying && !reduceMotion
         let (from, to) = Self.gradient(for: model.colour)
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animating && dragFraction == nil)) { context in
             let duration = max(player.duration, 1)
@@ -889,25 +916,28 @@ struct WaveformScrubber: View {
                     let width = max(geo.size.width, 1)
                     let playX = width * fraction
                     ZStack(alignment: .topLeading) {
-                        // A soft, round glow behind the playhead. It's a separate
-                        // view so nothing clips it into a box.
-                        RadialGradient(colors: [Color(nsColor: to).opacity(0.5), Color(nsColor: to).opacity(0)],
-                                       center: .center, startRadius: 0, endRadius: 22)
-                            .frame(width: 44, height: 44)
-                            .scaleEffect(x: 1.25, y: 0.85)
-                            .position(x: playX, y: Self.pillArea + Self.waveHeight / 2)
-                            .opacity(fraction > 0 ? 1 : 0)
-                            .allowsHitTesting(false)
-                        TimePill(text: ProgressScrubber.format(fraction * player.duration))
-                            .position(x: min(max(playX, TimePill.width / 2), width - TimePill.width / 2),
-                                      y: TimePill.totalHeight / 2)
-                        Canvas { ctx, size in
-                            drawWave(ctx, size: size, playX: playX, time: time, animating: animating,
-                                     from: from, to: to)
+                        if timeAbove {
+                            TimePill(text: ProgressScrubber.format(fraction * player.duration))
+                                .position(x: min(max(playX, TimePill.width / 2), width - TimePill.width / 2),
+                                          y: TimePill.totalHeight / 2)
                         }
-                        .frame(width: width, height: Self.waveHeight)
-                        .offset(y: Self.pillArea)
+                        if style == .waveform {
+                            let room = Self.glowRoom
+                            Canvas { ctx, size in
+                                drawWave(ctx, size: size, inset: room, playX: playX, time: time,
+                                         animating: animating, from: from, to: to)
+                            }
+                            .frame(width: width + 2 * room, height: trackHeight + 2 * room)
+                            .offset(x: -room, y: pillArea - room)
+                            .allowsHitTesting(false)
+                        } else {
+                            ClassicBar(fraction: fraction, colour: model.colour,
+                                       active: hovering || dragFraction != nil)
+                                .frame(width: width, height: trackHeight)
+                                .offset(y: pillArea)
+                        }
                     }
+                    .frame(width: width, height: pillArea + trackHeight, alignment: .topLeading)
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -918,8 +948,11 @@ struct WaveformScrubber: View {
                             }
                     )
                 }
-                .frame(height: Self.pillArea + Self.waveHeight)
+                .frame(height: pillArea + trackHeight)
                 HStack {
+                    if !timeAbove {
+                        Text(ProgressScrubber.format(fraction * player.duration))
+                    }
                     Spacer()
                     Text("-" + ProgressScrubber.format(max(0, player.duration - fraction * player.duration)))
                 }
@@ -937,17 +970,21 @@ struct WaveformScrubber: View {
         }
     }
 
-    private func drawWave(_ ctx: GraphicsContext, size: CGSize, playX: CGFloat, time: Double,
+    /// Draws the waveform inside a canvas that has `inset` points of spare room
+    /// on every side for the glow.
+    private func drawWave(_ ctx: GraphicsContext, size: CGSize, inset: CGFloat, playX: CGFloat, time: Double,
                           animating: Bool, from: NSColor, to: NSColor) {
         let n = Self.lineCount
-        let step = (size.width - Self.lineWidth) / CGFloat(n - 1)
+        let trackWidth = size.width - 2 * inset
+        let trackHeight = size.height - 2 * inset
+        let step = (trackWidth - Self.lineWidth) / CGFloat(n - 1)
         let seed = Self.seed(for: player.trackURI)
-        let playIndex = Int((playX / max(size.width, 1)) * CGFloat(n - 1))
+        let playIndex = Int((playX / max(trackWidth, 1)) * CGFloat(n - 1))
         let unplayed = GraphicsContext.Shading.color(.white.opacity(hovering || dragFraction != nil ? 0.25 : 0.15))
 
-        var lines: [(rect: CGRect, played: Bool, t: CGFloat, near: Bool)] = []
+        var lines: [(rect: CGRect, played: Bool, t: CGFloat, distance: Int)] = []
         for i in 0..<n {
-            let x = CGFloat(i) * step
+            let x = inset + CGFloat(i) * step
             let d = Double(i)
             // A waveform-like envelope: a slow swell, mid-frequency detail and fine
             // texture. Each song gets its own stable shape from its seed.
@@ -960,12 +997,24 @@ struct WaveformScrubber: View {
                 level += 0.3 * near
                 if animating { level += 0.18 * near * sin(time * 6 + d * 0.9) }
             }
-            let h = max(2.5, min(Self.waveHeight, 2.5 + (Self.waveHeight - 2.5) * CGFloat(min(level, 1))))
-            let rect = CGRect(x: x, y: (size.height - h) / 2, width: Self.lineWidth, height: h)
-            let played = x + Self.lineWidth / 2 <= playX
-            lines.append((rect, played, playIndex > 0 ? CGFloat(i) / CGFloat(playIndex) : 1, distance <= 3))
+            let h = max(2.5, min(trackHeight, 2.5 + (trackHeight - 2.5) * CGFloat(min(level, 1))))
+            let rect = CGRect(x: x, y: inset + (trackHeight - h) / 2, width: Self.lineWidth, height: h)
+            let played = x - inset + Self.lineWidth / 2 <= playX
+            lines.append((rect, played, playIndex > 0 ? CGFloat(i) / CGFloat(playIndex) : 1, distance))
         }
 
+        // Each line near the playhead gets its own soft glow, the same height as the
+        // line, so the glow rises and falls exactly as the line moves.
+        if settings.playheadGlow {
+            ctx.drawLayer { glow in
+                glow.addFilter(.blur(radius: 3.5))
+                for line in lines where line.distance <= 4 {
+                    let strength = (1 - Double(line.distance) / 5) * (line.played ? 0.85 : 0.35)
+                    glow.fill(Path(roundedRect: line.rect.insetBy(dx: -1.5, dy: -1.5), cornerRadius: 2.5),
+                              with: .color(Color(nsColor: to).opacity(strength)))
+                }
+            }
+        }
         for line in lines {
             let path = Path(roundedRect: line.rect, cornerRadius: Self.lineWidth / 2)
             if line.played {
@@ -993,6 +1042,25 @@ struct WaveformScrubber: View {
         var hash: UInt64 = 5381
         for byte in uri.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
         return Double(hash % 10_000) / 1_000
+    }
+}
+
+/// The classic progress bar: a thin line that thickens while you point at or drag it.
+struct ClassicBar: View {
+    var fraction: Double
+    var colour: Color
+    var active: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.16))
+                Capsule().fill(colour).frame(width: geo.size.width * min(max(fraction, 0), 1))
+            }
+            .frame(height: active ? 7 : 4)
+            .frame(maxHeight: .infinity)
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.75), value: active)
     }
 }
 

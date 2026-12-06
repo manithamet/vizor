@@ -41,7 +41,10 @@ final class SpotifyPlayer: ObservableObject {
     @Published private(set) var repeatMode: RepeatMode = .off
     @Published private(set) var isLiked: Bool?             // nil = unknown / can't like
     @Published private(set) var artwork: NSImage?
+    /// Album-art colour, boosted to read clearly on black ("Vivid album colours").
     @Published private(set) var accent: Color = .white
+    /// Album-art colour as the cover's average, only lifted if very dark.
+    @Published private(set) var accentPlain: Color = .white
     /// Spotify's own volume, 0–100.
     @Published private(set) var volume: Double = 50
 
@@ -252,7 +255,13 @@ final class SpotifyPlayer: ObservableObject {
                   let image = NSImage(data: data), urlString == artworkURL
             else { return }
             artwork = image
-            accent = Self.accentColor(of: image)
+            if let average = Self.averageColour(of: image) {
+                accent = Color(nsColor: Self.boosted(average))
+                accentPlain = Color(nsColor: Self.lifted(average))
+            } else {
+                accent = .white
+                accentPlain = .white
+            }
         }
     }
 
@@ -388,20 +397,32 @@ final class SpotifyPlayer: ObservableObject {
 
     // MARK: - Helpers
 
-    private static func accentColor(of image: NSImage) -> Color {
+    private static func averageColour(of image: NSImage) -> NSColor? {
         guard let tiff = image.tiffRepresentation, let ci = CIImage(data: tiff),
               let filter = CIFilter(name: "CIAreaAverage", parameters: [
                   kCIInputImageKey: ci, kCIInputExtentKey: CIVector(cgRect: ci.extent),
               ]),
               let output = filter.outputImage
-        else { return .white }
+        else { return nil }
         var px = [UInt8](repeating: 0, count: 4)
         CIContext().render(output, toBitmap: &px, rowBytes: 4,
                            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
                            format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-        let average = NSColor(srgbRed: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255,
-                              blue: CGFloat(px[2]) / 255, alpha: 1)
-        return Color(nsColor: boosted(average))
+        return NSColor(srgbRed: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255,
+                       blue: CGFloat(px[2]) / 255, alpha: 1)
+    }
+
+    /// The cover's average colour, lifted only when it's too dark to see on black.
+    static func lifted(_ colour: NSColor) -> NSColor {
+        let c = colour.usingColorSpace(.sRGB) ?? .white
+        var (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
+        let brightness = max(r, g, b)
+        if brightness < 0.6 {
+            let scale = brightness > 0.05 ? 0.6 / brightness : 1
+            let add: CGFloat = brightness <= 0.05 ? 0.6 : 0
+            r = min(1, r * scale + add); g = min(1, g * scale + add); b = min(1, b * scale + add)
+        }
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
     }
 
     /// Makes a cover's average colour read clearly on black: bright, and properly
