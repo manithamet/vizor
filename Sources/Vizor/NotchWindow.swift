@@ -70,6 +70,7 @@ final class NotchWindowController {
             // The open player's height depends on these.
             settings.$progressStyle.map { _ in () }.eraseToAnyPublisher(),
             settings.$timeAbovePlayhead.map { _ in () }.eraseToAnyPublisher(),
+            model.$showingLyrics.map { _ in () }.eraseToAnyPublisher(),
         ])
         .receive(on: RunLoop.main)
         .sink { [weak self] in self?.layout() }

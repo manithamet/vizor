@@ -81,6 +81,7 @@ final class VizorSettings: ObservableObject {
     @Published var timeAbovePlayhead: Bool { didSet { defaults.set(timeAbovePlayhead, forKey: "timeAbovePlayhead") } }
     @Published var likeBurst: Bool { didSet { defaults.set(likeBurst, forKey: "likeBurst") } }
     @Published var vividAlbumColour: Bool { didSet { defaults.set(vividAlbumColour, forKey: "vividAlbumColour") } }
+    @Published var showLyricsButton: Bool { didSet { defaults.set(showLyricsButton, forKey: "showLyricsButton") } }
 
     private init() {
         defaults.register(defaults: [
@@ -91,6 +92,7 @@ final class VizorSettings: ObservableObject {
             "volumeSide": VolumeSide.right.rawValue,
             "progressStyle": ProgressStyle.waveform.rawValue,
             "playheadGlow": true, "timeAbovePlayhead": true, "likeBurst": true, "vividAlbumColour": true,
+            "showLyricsButton": true,
         ])
         // Earlier versions had a two-way "Album colour / White" setting.
         if defaults.object(forKey: "textColour") == nil {
@@ -117,6 +119,7 @@ final class VizorSettings: ObservableObject {
         timeAbovePlayhead = defaults.bool(forKey: "timeAbovePlayhead")
         likeBurst = defaults.bool(forKey: "likeBurst")
         vividAlbumColour = defaults.bool(forKey: "vividAlbumColour")
+        showLyricsButton = defaults.bool(forKey: "showLyricsButton")
     }
 
     // MARK: - Colour storage (#RRGGBB in sRGB)
@@ -299,6 +302,10 @@ struct AppearancePane: View {
                     .disabled(settings.progressStyle != .waveform)
                 Toggle("Time above the playhead", isOn: $settings.timeAbovePlayhead)
                 Toggle("Like animation", isOn: $settings.likeBurst)
+                Toggle("Lyrics button", isOn: $settings.showLyricsButton)
+                Text("Lyrics come from LRCLIB (lrclib.net), a free community lyrics database. When you open lyrics, the song's title, artist, album and length are sent there to find them.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Picker("Volume side", selection: $settings.volumeSide) {
                     ForEach(VizorSettings.VolumeSide.allCases) { Text($0.label).tag($0) }
                 }

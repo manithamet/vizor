@@ -21,6 +21,8 @@ final class NotchModel: ObservableObject {
     static let shared = NotchModel()
 
     @Published var isOpen = false
+    /// The lyrics view is showing in the open player.
+    @Published var showingLyrics = false
     /// Pointer is over the closed notch (before it opens).
     @Published var isHovering = false
     @Published var notchWidth: CGFloat = 200
@@ -33,8 +35,9 @@ final class NotchModel: ObservableObject {
     /// 14 top + 64 art row + 10 + 48 controls + 20 bottom.
     static let openFixedHeight: CGFloat = 156
     var openContentHeight: CGFloat {
-        Self.openFixedHeight + WaveformScrubber.sectionHeight(style: settings.progressStyle,
-                                                             timeAbove: settings.timeAbovePlayhead)
+        Self.openFixedHeight
+            + WaveformScrubber.sectionHeight(style: settings.progressStyle, timeAbove: settings.timeAbovePlayhead)
+            + (showingLyrics ? OpenPlayerView.lyricsExtraHeight : 0)
     }
     /// Inward curve where the shape meets the top of the screen.
     static let closedTopRadius: CGFloat = 6
@@ -351,10 +354,67 @@ struct OpenPlayerView: View {
         NotchModel.openWidth - 2 * inset - artSize - 2 * rowSpacing - likeWidth
     }
 
+    /// Lyrics view: a 36 pt header, 12 pt gap and the lyrics, in place of the 64 pt art row.
+    private static let compactArt: CGFloat = 36
+    static let lyricsExtraHeight: CGFloat = compactArt + 12 + LyricsPanel.height - artSize
+    private static var compactTextWidth: CGFloat {
+        NotchModel.openWidth - 2 * inset - compactArt - 10 - rowSpacing - likeWidth
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            // Art on the left inset, heart on the right; the flexible gap absorbs
-            // any extra width so neither drifts off the inset.
+            if model.showingLyrics {
+                lyricsHeader
+                LyricsPanel()
+                    .padding(.top, 12)
+            } else {
+                artRow
+            }
+
+            WaveformScrubber()
+                .padding(.top, WaveformScrubber.topPadding(timeAbove: settings.timeAbovePlayhead))
+
+            TransportControls()
+                .padding(.top, 10)
+        }
+        .padding(.horizontal, Self.inset)
+        .padding(.top, model.notchHeight + 14)
+        .padding(.bottom, Self.bottomInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .top) { topStrip }
+        // Fetch lyrics only while the lyrics view is open, once per song.
+        .task(id: model.showingLyrics ? "\(player.trackURI)|\(player.title)" : "") {
+            guard model.showingLyrics else { return }
+            LyricsStore.shared.load(uri: player.trackURI, title: player.title, artist: player.artist,
+                                    album: player.album, duration: player.duration)
+        }
+        .onChange(of: settings.showLyricsButton) { _, on in
+            if !on { model.showingLyrics = false }
+        }
+    }
+
+    /// Small art, title and artist, with the heart: the header while lyrics show.
+    private var lyricsHeader: some View {
+        HStack(alignment: .center, spacing: 0) {
+            ArtworkView(size: Self.compactArt, radius: 8)
+                .matchedGeometryEffect(id: "artwork", in: hero)
+            VStack(alignment: .leading, spacing: 1) {
+                MarqueeText(text: player.title, size: 13, weight: .semibold,
+                            color: model.colour, width: Self.compactTextWidth)
+                MarqueeText(text: player.artist, size: 12, weight: .regular,
+                            color: model.colour, width: Self.compactTextWidth)
+            }
+            .frame(width: Self.compactTextWidth, alignment: .leading)
+            .padding(.leading, 10)
+            Spacer(minLength: Self.rowSpacing)
+            LikeButton(edgeWidth: Self.likeWidth)
+        }
+        .frame(height: Self.compactArt)
+    }
+
+    // Art on the left inset, heart on the right; the flexible gap absorbs
+    // any extra width so neither drifts off the inset.
+    private var artRow: some View {
             HStack(alignment: .center, spacing: 0) {
                 ArtworkView(size: Self.artSize, radius: 12)
                     .matchedGeometryEffect(id: "artwork", in: hero)
@@ -370,34 +430,39 @@ struct OpenPlayerView: View {
                 Spacer(minLength: Self.rowSpacing)
                 LikeButton(edgeWidth: Self.likeWidth)
             }
+    }
 
-            WaveformScrubber()
-                .padding(.top, WaveformScrubber.topPadding(timeAbove: settings.timeAbovePlayhead))
-
-            TransportControls()
-                .padding(.top, 10)
-        }
-        .padding(.horizontal, Self.inset)
-        .padding(.top, model.notchHeight + 14)
-        .padding(.bottom, Self.bottomInset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .overlay(alignment: .top) {
-            // The menu-bar strips either side of the camera housing: volume in
-            // one corner (chosen in Settings), the gear in the other. Both icons
-            // line up with the inset like everything below them.
-            HStack(spacing: 0) {
-                if settings.volumeSide == .left {
-                    VolumeControl(room: cornerRoom, height: model.notchHeight, edge: .leading)
-                    Spacer(minLength: 0)
-                    settingsButton(edge: .trailing)
-                } else {
-                    settingsButton(edge: .leading)
-                    Spacer(minLength: 0)
-                    VolumeControl(room: cornerRoom, height: model.notchHeight, edge: .trailing)
-                }
+    /// The menu-bar strips either side of the camera housing: volume in one
+    /// corner (chosen in Settings), the gear (and lyrics button) in the other.
+    /// The icons line up with the inset like everything below them.
+    private var topStrip: some View {
+        HStack(spacing: 0) {
+            if settings.volumeSide == .left {
+                VolumeControl(room: cornerRoom, height: model.notchHeight, edge: .leading)
+                Spacer(minLength: 0)
+                if settings.showLyricsButton { lyricsButton(edge: .trailing) }
+                settingsButton(edge: .trailing)
+            } else {
+                settingsButton(edge: .leading)
+                if settings.showLyricsButton { lyricsButton(edge: .leading) }
+                Spacer(minLength: 0)
+                VolumeControl(room: cornerRoom, height: model.notchHeight, edge: .trailing)
             }
-            .padding(.horizontal, Self.inset - ControlButton.glyphPad)
         }
+        .padding(.horizontal, Self.inset - ControlButton.glyphPad)
+    }
+
+    private func lyricsButton(edge: HorizontalAlignment) -> some View {
+        ControlButton(symbol: model.showingLyrics ? "quote.bubble.fill" : "quote.bubble", size: 12,
+                      tint: model.showingLyrics ? model.colour : .white.opacity(0.5),
+                      label: model.showingLyrics ? "Hide lyrics" : "Show lyrics",
+                      box: CGSize(width: 28, height: min(model.notchHeight, 28))) {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                model.showingLyrics.toggle()
+            }
+        }
+        .contentTransition(.symbolEffect(.replace))
+        .frame(height: model.notchHeight)
     }
 
     private func settingsButton(edge: HorizontalAlignment) -> some View {
@@ -782,6 +847,104 @@ struct ProgressScrubber: View {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let s = Int(seconds)
         return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+// MARK: - Lyrics
+
+/// Four large lines that follow the song: the line being sung in bold white,
+/// the one before faded, the next ones a little brighter. Click a line to jump
+/// to it. Lyrics without timing are shown as a plain list you can scroll.
+struct LyricsPanel: View {
+    @ObservedObject var store = LyricsStore.shared
+    @ObservedObject var player = SpotifyPlayer.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let lineHeight: CGFloat = 26
+    static let visibleLines = 4
+    static var height: CGFloat { lineHeight * CGFloat(visibleLines) }
+
+    var body: some View {
+        Group {
+            switch store.state {
+            case .idle, .loading:
+                status(spinner: true, "Finding lyrics…")
+            case .unavailable:
+                status(spinner: false, "No lyrics for this song")
+            case .failed:
+                HStack(spacing: 10) {
+                    status(spinner: false, "Couldn't load lyrics")
+                    Button("Try again") {
+                        LyricsStore.shared.load(uri: player.trackURI, title: player.title, artist: player.artist,
+                                                album: player.album, duration: player.duration, retry: true)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                }
+            case .loaded(.synced(let lines)):
+                TimelineView(.periodic(from: .now, by: 0.25)) { context in
+                    synced(lines, current: LRC.currentIndex(in: lines, at: player.position(at: context.date)))
+                }
+            case .loaded(.plain(let lines)):
+                plain(lines)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: Self.height, alignment: .topLeading)
+        .clipped()
+    }
+
+    private func synced(_ lines: [LyricLine], current: Int?) -> some View {
+        let start = max((current ?? 0) - 1, 0)
+        let end = min(start + Self.visibleLines, lines.count)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(start..<end, id: \.self) { i in
+                let isCurrent = i == current
+                let text = lines[i].text.isEmpty ? "♪" : lines[i].text
+                Text(text)
+                    .font(.system(size: isCurrent ? 18 : 16, weight: .bold))
+                    .foregroundStyle(.white.opacity(isCurrent ? 1 : (current.map { i < $0 } ?? false) ? 0.3 : 0.45))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: Self.lineHeight)
+                    .contentShape(Rectangle())
+                    .onTapGesture { player.seek(to: lines[i].time) }
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .accessibilityAddTraits(isCurrent ? [.isSelected] : [])
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.85), value: current)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Lyrics")
+    }
+
+    private func plain(_ lines: [String]) -> some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("These lyrics aren't time-synced")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.4))
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line.isEmpty ? " " : line)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func status(spinner: Bool, _ text: String) -> some View {
+        HStack(spacing: 8) {
+            if spinner { ProgressView().controlSize(.small) }
+            Text(text)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.45))
+        }
+        .frame(height: Self.lineHeight)
     }
 }
 
