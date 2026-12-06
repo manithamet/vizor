@@ -399,16 +399,36 @@ final class SpotifyPlayer: ObservableObject {
         CIContext().render(output, toBitmap: &px, rowBytes: 4,
                            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
                            format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-        var (r, g, b) = (Double(px[0]) / 255, Double(px[1]) / 255, Double(px[2]) / 255)
-        // Lift dark covers so the colour is visible on black.
-        let brightness = max(r, g, b)
-        if brightness < 0.6 {
-            let scale = brightness > 0.05 ? 0.6 / brightness : 1
-            r = min(1, r * scale + (brightness <= 0.05 ? 0.6 : 0))
-            g = min(1, g * scale + (brightness <= 0.05 ? 0.6 : 0))
-            b = min(1, b * scale + (brightness <= 0.05 ? 0.6 : 0))
+        let average = NSColor(srgbRed: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255,
+                              blue: CGFloat(px[2]) / 255, alpha: 1)
+        return Color(nsColor: boosted(average))
+    }
+
+    /// Makes a cover's average colour read clearly on black: bright, and properly
+    /// coloured rather than muddy. Near-grey covers stay neutral instead of
+    /// being pushed into a tint.
+    static func boosted(_ colour: NSColor) -> NSColor {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        (colour.usingColorSpace(.sRGB) ?? .white).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        let isGrey = s < 0.08
+        let saturation = isGrey ? s : min(1, max(s * 1.4, 0.4))
+        let brightness = max(b, isGrey ? 0.85 : 0.9)
+        var result = NSColor(hue: h, saturation: saturation, brightness: brightness, alpha: 1)
+            .usingColorSpace(.sRGB) ?? .white
+        // Deep blues and purples stay dark even at full brightness; lighten towards
+        // white until the colour is easy to read on black.
+        var mix: CGFloat = 0
+        while luminance(result) < 0.42 && mix < 0.6 {
+            mix += 0.05
+            result = result.blended(withFraction: 0.05 / (1 - mix + 0.05), of: .white)?.usingColorSpace(.sRGB) ?? result
         }
-        return Color(red: r, green: g, blue: b)
+        return result
+    }
+
+    /// Relative luminance (WCAG) of an sRGB colour.
+    static func luminance(_ c: NSColor) -> CGFloat {
+        func lin(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(c.redComponent) + 0.7152 * lin(c.greenComponent) + 0.0722 * lin(c.blueComponent)
     }
 }
 

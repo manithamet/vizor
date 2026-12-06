@@ -29,7 +29,7 @@ final class NotchModel: ObservableObject {
     @Published var hasHardwareNotch = true
 
     static let openWidth: CGFloat = 460
-    static let openContentHeight: CGFloat = 224
+    static let openContentHeight: CGFloat = 218
     /// Inward curve where the shape meets the top of the screen.
     static let closedTopRadius: CGFloat = 6
     static let openTopRadius: CGFloat = 12
@@ -180,8 +180,8 @@ struct NotchRootView: View {
                     // A thin line of light along the curved bottom edge of the glass.
                     shape.stroke(LinearGradient(stops: [
                         .init(color: .white.opacity(0), location: 0),
-                        .init(color: .white.opacity(0), location: 0.4),
-                        .init(color: .white.opacity(0.32), location: 1),
+                        .init(color: .white.opacity(0), location: 0.78),
+                        .init(color: .white.opacity(0.4), location: 1),
                     ], startPoint: .top, endPoint: .bottom), lineWidth: 1)
                     .opacity(phase == .open ? 1 : 0)
                     .allowsHitTesting(false)
@@ -378,7 +378,7 @@ struct OpenPlayerView: View {
             }
 
             WaveformScrubber()
-                .padding(.top, 12)
+                .padding(.top, 2)
 
             TransportControls()
                 .padding(.top, 10)
@@ -836,8 +836,8 @@ struct NotchBackground: View {
             LinearGradient(stops: [
                 .init(color: .black, location: 0),
                 .init(color: .black, location: solidTop),
-                .init(color: .black.opacity(0.72), location: 0.5),
-                .init(color: .black.opacity(0.5), location: 1),
+                .init(color: .black.opacity(0.55), location: 0.5),
+                .init(color: .black.opacity(0.26), location: 1),
             ], startPoint: .top, endPoint: .bottom)
             Color.black
                 .opacity(open ? 0 : 1)
@@ -860,8 +860,9 @@ struct BehindWindowBlur: NSViewRepresentable {
 
 // MARK: - Waveform progress
 
-/// Song progress drawn as a waveform: played lines in the text colour, the rest
-/// dim, and the lines around the playhead gently moving while music plays.
+/// Song progress drawn as a waveform. Played lines run in a gradient from a
+/// deeper to a lighter shade of the text colour, brightest at the playhead,
+/// where the lines glow and gently move while music plays. The rest are dim.
 /// The elapsed time rides above the playhead in a small glass pill.
 struct WaveformScrubber: View {
     @ObservedObject var player = SpotifyPlayer.shared
@@ -870,13 +871,15 @@ struct WaveformScrubber: View {
     @State private var dragFraction: Double?
     @State private var hovering = false
 
-    static let lineCount = 64
+    static let lineCount = 84
     static let lineWidth: CGFloat = 2
-    static let waveHeight: CGFloat = 14
-    static let pillArea: CGFloat = 25
+    static let waveHeight: CGFloat = 20
+    /// Room above the waveform for the pill and its point.
+    static let pillArea: CGFloat = 24
 
     var body: some View {
         let animating = player.isPlaying && !reduceMotion
+        let (from, to) = Self.gradient(for: model.colour)
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animating && dragFraction == nil)) { context in
             let duration = max(player.duration, 1)
             let fraction = dragFraction ?? min(player.position(at: context.date) / duration, 1)
@@ -887,9 +890,11 @@ struct WaveformScrubber: View {
                     let playX = width * fraction
                     ZStack(alignment: .topLeading) {
                         TimePill(text: ProgressScrubber.format(fraction * player.duration))
-                            .position(x: min(max(playX, 22), width - 22), y: 10)
+                            .position(x: min(max(playX, TimePill.width / 2), width - TimePill.width / 2),
+                                      y: TimePill.totalHeight / 2)
                         Canvas { ctx, size in
-                            drawWave(ctx, size: size, playX: playX, time: time, animating: animating)
+                            drawWave(ctx, size: size, playX: playX, time: time, animating: animating,
+                                     from: from, to: to)
                         }
                         .frame(width: width, height: Self.waveHeight)
                         .offset(y: Self.pillArea)
@@ -923,29 +928,63 @@ struct WaveformScrubber: View {
         }
     }
 
-    private func drawWave(_ ctx: GraphicsContext, size: CGSize, playX: CGFloat, time: Double, animating: Bool) {
+    private func drawWave(_ ctx: GraphicsContext, size: CGSize, playX: CGFloat, time: Double,
+                          animating: Bool, from: NSColor, to: NSColor) {
         let n = Self.lineCount
         let step = (size.width - Self.lineWidth) / CGFloat(n - 1)
         let seed = Self.seed(for: player.trackURI)
         let playIndex = Int((playX / max(size.width, 1)) * CGFloat(n - 1))
-        let played = GraphicsContext.Shading.color(model.colour)
-        let unplayed = GraphicsContext.Shading.color(.white.opacity(hovering || dragFraction != nil ? 0.38 : 0.25))
+        let unplayed = GraphicsContext.Shading.color(.white.opacity(hovering || dragFraction != nil ? 0.25 : 0.15))
+
+        var lines: [(rect: CGRect, played: Bool, t: CGFloat, near: Bool)] = []
         for i in 0..<n {
             let x = CGFloat(i) * step
-            // Each song gets its own stable "waveform" shape.
-            var level = 0.3 + 0.7 * abs(sin(Double(i) * 1.7 + seed) * cos(Double(i) * 0.37 + seed * 0.5))
-            // Lines around the playhead stand taller and breathe with the music.
+            let d = Double(i)
+            // A waveform-like envelope: a slow swell, mid-frequency detail and fine
+            // texture. Each song gets its own stable shape from its seed.
+            var level = 0.45 * abs(sin(d * 0.19 + seed))
+                + 0.35 * abs(sin(d * 1.31 + seed * 1.7))
+                + 0.25 * abs(sin(d * 2.73 + seed * 0.3))
             let distance = abs(i - playIndex)
-            if distance <= 5 {
-                let near = 1 - Double(distance) / 6
-                level += 0.25 * near
-                if animating { level += 0.2 * near * sin(time * 6 + Double(i) * 0.9) }
+            if distance <= 4 {
+                let near = 1 - Double(distance) / 5
+                level += 0.3 * near
+                if animating { level += 0.18 * near * sin(time * 6 + d * 0.9) }
             }
-            let h = max(3, min(Self.waveHeight, Self.waveHeight * CGFloat(level)))
+            let h = max(2.5, min(Self.waveHeight, 2.5 + (Self.waveHeight - 2.5) * CGFloat(min(level, 1))))
             let rect = CGRect(x: x, y: (size.height - h) / 2, width: Self.lineWidth, height: h)
-            ctx.fill(Path(roundedRect: rect, cornerRadius: Self.lineWidth / 2),
-                     with: x + Self.lineWidth / 2 <= playX ? played : unplayed)
+            let played = x + Self.lineWidth / 2 <= playX
+            lines.append((rect, played, playIndex > 0 ? CGFloat(i) / CGFloat(playIndex) : 1, distance <= 3))
         }
+
+        // Soft glow behind the lines around the playhead.
+        ctx.drawLayer { glow in
+            glow.addFilter(.blur(radius: 3))
+            for line in lines where line.near && line.played {
+                glow.fill(Path(roundedRect: line.rect.insetBy(dx: -1, dy: -1), cornerRadius: 2),
+                          with: .color(Color(nsColor: to).opacity(0.9)))
+            }
+        }
+        for line in lines {
+            let path = Path(roundedRect: line.rect, cornerRadius: Self.lineWidth / 2)
+            if line.played {
+                let colour = from.blended(withFraction: min(max(line.t, 0), 1), of: to) ?? to
+                ctx.fill(path, with: .color(Color(nsColor: colour)))
+            } else {
+                ctx.fill(path, with: unplayed)
+            }
+        }
+    }
+
+    /// Deeper and lighter shades of the text colour for the played gradient.
+    static func gradient(for colour: Color) -> (NSColor, NSColor) {
+        let base = NSColor(colour).usingColorSpace(.sRGB) ?? .white
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        base.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        let deeper = NSColor(hue: h, saturation: s < 0.08 ? s : min(1, s * 1.15 + 0.08),
+                             brightness: b * 0.82, alpha: 1)
+        let lighter = base.blended(withFraction: 0.3, of: .white) ?? base
+        return (deeper, lighter)
     }
 
     /// A stable number per track, so its waveform keeps the same shape.
@@ -956,47 +995,68 @@ struct WaveformScrubber: View {
     }
 }
 
-/// The elapsed time in a small glass pill with a pointer to the playhead.
+/// The elapsed time in a glass pill whose point flows out of it (one shape,
+/// one colour) and touches the playhead.
 struct TimePill: View {
     let text: String
 
+    static let width: CGFloat = 42
+    static let pillHeight: CGFloat = 18
+    static let pointHeight: CGFloat = 5
+    static var totalHeight: CGFloat { pillHeight + pointHeight }
+
     var body: some View {
-        VStack(spacing: 0) {
-            Text(text)
-                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .modifier(GlassPill())
-            Triangle()
-                .fill(.white.opacity(0.22))
-                .frame(width: 8, height: 4)
-        }
-        .fixedSize()
-        .allowsHitTesting(false)
+        Text(text)
+            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+            .foregroundStyle(.white)
+            .frame(width: Self.width, height: Self.pillHeight)
+            .padding(.bottom, Self.pointHeight)
+            .modifier(GlassPill(shape: PillWithPoint(pillHeight: Self.pillHeight)))
+            .allowsHitTesting(false)
     }
 }
 
-struct GlassPill: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.tint(.white.opacity(0.1)), in: Capsule())
-        } else {
-            content
-                .background(Capsule().fill(.white.opacity(0.16)))
-                .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.75))
-        }
-    }
-}
+/// A capsule with a short point centred underneath, joined by curved shoulders
+/// and ending in a rounded tip.
+struct PillWithPoint: Shape {
+    var pillHeight: CGFloat
+    var pointWidth: CGFloat = 10
 
-struct Triangle: Shape {
     func path(in rect: CGRect) -> Path {
+        let w = rect.width, h = pillHeight, r = h / 2, cx = rect.midX, sw = pointWidth / 2
+        let tip = rect.minY + rect.height
         var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        p.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX + w - r, y: rect.minY))
+        p.addArc(center: CGPoint(x: rect.minX + w - r, y: rect.minY + r), radius: r,
+                 startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: cx + sw + 5, y: rect.minY + h))
+        p.addCurve(to: CGPoint(x: cx + 0.9, y: tip - 0.2),
+                   control1: CGPoint(x: cx + sw + 1.5, y: rect.minY + h),
+                   control2: CGPoint(x: cx + 2.2, y: tip - 0.6))
+        p.addQuadCurve(to: CGPoint(x: cx - 0.9, y: tip - 0.2), control: CGPoint(x: cx, y: tip + 0.15))
+        p.addCurve(to: CGPoint(x: cx - sw - 5, y: rect.minY + h),
+                   control1: CGPoint(x: cx - 2.2, y: tip - 0.6),
+                   control2: CGPoint(x: cx - sw - 1.5, y: rect.minY + h))
+        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.minY + h))
+        p.addArc(center: CGPoint(x: rect.minX + r, y: rect.minY + r), radius: r,
+                 startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
         p.closeSubpath()
         return p
+    }
+}
+
+struct GlassPill<S: Shape>: ViewModifier {
+    var shape: S
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.tint(.white.opacity(0.1)), in: shape)
+        } else {
+            content
+                .background(shape.fill(.white.opacity(0.17)))
+                .overlay(shape.stroke(.white.opacity(0.22), lineWidth: 0.75))
+        }
     }
 }
 
