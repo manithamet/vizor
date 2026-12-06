@@ -64,6 +64,7 @@ final class SpotifyPlayer: ObservableObject {
     private var pollTimer: Timer?
     private var lastWebSync = Date.distantPast
     private var likedCheckedURI = ""
+    private var likedCheckedAt = Date.distantPast
     /// Ignore web/local readbacks for a moment after the user changes a mode,
     /// so the button doesn't flicker back while Spotify catches up.
     private var modeLockUntil = Date.distantPast
@@ -108,7 +109,7 @@ final class SpotifyPlayer: ObservableObject {
         guard Self.spotifyRunning else { if isRunning { clear() }; return }
         // Light local poll keeps position/shuffle honest; web sync more often while open.
         await refreshLocal()
-        let webInterval: TimeInterval = isOpenProvider() ? 3 : 15
+        let webInterval: TimeInterval = isOpenProvider() ? 5 : 15
         if Date().timeIntervalSince(lastWebSync) >= webInterval { await refreshWeb() }
     }
 
@@ -220,8 +221,13 @@ final class SpotifyPlayer: ObservableObject {
             if let s = state.shuffle_state { shuffle = s }
             if let r = state.repeat_state, let mode = RepeatMode(rawValue: r) { repeatMode = mode }
         }
-        if canLike, likedCheckedURI != trackURI || isOpenProvider() {
+        // Check the heart once per song, and while open at most every 30 s in
+        // case it changed in Spotify itself. Checking more often gets Vizor
+        // rate-limited by Spotify, sometimes for hours.
+        let recheck = isOpenProvider() && Date().timeIntervalSince(likedCheckedAt) >= 30
+        if canLike, likedCheckedURI != trackURI || recheck {
             let uri = trackURI
+            likedCheckedAt = Date()
             if let liked = await web.isSaved(uri: uri), uri == trackURI {
                 isLiked = liked
                 likedCheckedURI = uri
@@ -373,7 +379,7 @@ final class SpotifyPlayer: ObservableObject {
     func toggleLike() -> Bool {
         let web = SpotifyWeb.shared
         guard web.isConnected else { return false }
-        guard canLike else { return true }
+        guard canLike, web.likesPausedUntil == nil else { return true }
         let uri = trackURI
         let target = !(isLiked ?? false)
         isLiked = target

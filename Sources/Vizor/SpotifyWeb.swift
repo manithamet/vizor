@@ -11,6 +11,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import os
 import Network
 
 /// Things that can stop the Spotify connection, each with its own fix in the
@@ -88,6 +89,7 @@ final class SpotifyWeb: ObservableObject {
     private enum Key {
         /// The Client ID identifies the developer app; it isn't a secret.
         static let clientID = "spotifyClientID"
+        static let pausedUntil = "spotifyPausedUntil"
         /// Keychain account for the refresh token (the only secret Vizor holds).
         static let refreshTokenAccount = "spotify-refresh-token"
     }
@@ -128,7 +130,29 @@ final class SpotifyWeb: ObservableObject {
     private var listener: NWListener?
     private var pendingState: String?
     private var pendingVerifier: String?
-    private var rateLimitedUntil = Date.distantPast
+    /// When Spotify says "slow down" (429) it can ask for hours of quiet. Each
+    /// part of the API (library, player) gets its own pause, so a pause on
+    /// likes doesn't stop shuffle and repeat, and pauses survive a relaunch.
+    @Published private(set) var pausedUntil: [String: Date] = {
+        let saved = UserDefaults.standard.dictionary(forKey: Key.pausedUntil) as? [String: Double] ?? [:]
+        return saved.mapValues { Date(timeIntervalSince1970: $0) }.filter { $0.value > Date() }
+    }()
+
+    /// Set while Spotify is pausing Liked Songs requests.
+    var likesPausedUntil: Date? {
+        pausedUntil["library"].flatMap { $0 > Date() ? $0 : nil }
+    }
+
+    private static func area(of path: String) -> String {
+        // "/v1/me/library/contains" → "library", "/v1/me/player/repeat" → "player"
+        let parts = path.split(separator: "/")
+        return parts.count > 2 ? String(parts[2]) : path
+    }
+
+    private func pause(_ area: String, until date: Date) {
+        pausedUntil[area] = date
+        UserDefaults.standard.set(pausedUntil.mapValues { $0.timeIntervalSince1970 }, forKey: Key.pausedUntil)
+    }
 
     // MARK: - Connect / disconnect
 
@@ -256,9 +280,14 @@ final class SpotifyWeb: ObservableObject {
 
     // MARK: - HTTP
 
+    private static let log = Logger(subsystem: "com.manithamet.vizor", category: "web")
+
     private func call(_ method: String, _ path: String, _ query: [String: String]) async throws -> Data {
         guard isConnected else { throw URLError(.userAuthenticationRequired) }
-        guard Date() >= rateLimitedUntil else { throw URLError(.cannotConnectToHost) }
+        let area = Self.area(of: path)
+        if let until = pausedUntil[area], until > Date() {
+            throw URLError(.cannotConnectToHost)
+        }
 
         var url = URLComponents(string: "https://api.spotify.com" + path)!
         if !query.isEmpty { url.queryItems = query.map { .init(name: $0.key, value: $0.value) } }
@@ -270,6 +299,7 @@ final class SpotifyWeb: ObservableObject {
             req.setValue("Bearer \(try await token(forceRefresh: attempt > 0))", forHTTPHeaderField: "Authorization")
             let (data, response) = try await URLSession.shared.data(for: req)
             let http = response as? HTTPURLResponse
+            Self.log.notice("\(method, privacy: .public) \(path, privacy: .public) → \(http?.statusCode ?? 0, privacy: .public) retry-after=\(http?.value(forHTTPHeaderField: "Retry-After") ?? "-", privacy: .public)")
             switch http?.statusCode ?? 0 {
             case 200..<300:
                 return data
@@ -279,7 +309,7 @@ final class SpotifyWeb: ObservableObject {
                 issue = Self.classifyForbidden(String(data: data, encoding: .utf8) ?? "")
             case 429:
                 let wait = Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 30
-                rateLimitedUntil = Date().addingTimeInterval(wait)
+                pause(area, until: Date().addingTimeInterval(wait))
             default:
                 break
             }

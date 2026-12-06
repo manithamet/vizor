@@ -496,11 +496,14 @@ struct LikeButton: View {
 
     var body: some View {
         let liked = player.isLiked == true
+        let pausedUntil = web.likesPausedUntil
+        let usable = web.isConnected && pausedUntil == nil
         ControlButton(
             symbol: liked ? "heart.fill" : "heart", size: 16,
-            tint: liked ? model.colour : (web.isConnected ? .white.opacity(0.85) : .white.opacity(0.35)),
-            label: liked ? "Remove from Liked Songs"
-                : (web.isConnected ? "Add to Liked Songs" : "Connect Spotify to like songs"),
+            tint: liked ? model.colour.opacity(usable ? 1 : 0.5) : .white.opacity(usable ? 0.85 : 0.35),
+            label: pausedUntil.map { "Spotify has paused likes for Vizor until \($0.formatted(date: .omitted, time: .shortened))" }
+                ?? (liked ? "Remove from Liked Songs"
+                    : (web.isConnected ? "Add to Liked Songs" : "Connect Spotify to like songs")),
             box: CGSize(width: edgeWidth + ControlButton.glyphPad, height: 32),
             alignment: .trailing
         ) {
