@@ -490,6 +490,7 @@ struct LikeButton: View {
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var web = SpotifyWeb.shared
     @ObservedObject var model = NotchModel.shared
+    @ObservedObject var settings = VizorSettings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var bursts = 0
 
@@ -508,12 +509,120 @@ struct LikeButton: View {
                 SetupWindowController.shared.show()
             }
         }
-        .overlay { HeartBurst(trigger: bursts, colour: model.colour) }
+        // Glow sits behind the heart; Fireworks and Sparks fly out over it.
+        .background {
+            if settings.likeAnimation == .glow { HeartGlow(trigger: bursts, colour: model.colour) }
+        }
+        .overlay {
+            switch settings.likeAnimation {
+            case .fireworks: HeartFireworks(trigger: bursts, colour: model.colour)
+            case .sparks: HeartBurst(trigger: bursts, colour: model.colour)
+            case .glow, .off: EmptyView()
+            }
+        }
         .padding(.trailing, -ControlButton.glyphPad)
         .contentTransition(.symbolEffect(.replace))
         .symbolEffect(.bounce, value: liked)
         .onChange(of: liked) { _, nowLiked in
-            if nowLiked && !reduceMotion && VizorSettings.shared.likeBurst { bursts += 1 }
+            if nowLiked && !reduceMotion && settings.likeAnimation != .off { bursts += 1 }
+        }
+    }
+}
+
+/// A soft halo of the text colour blooms behind the heart, then fades away.
+/// Sized to stay inside the player's edge.
+struct HeartGlow: View {
+    let trigger: Int
+    let colour: Color
+
+    private struct Values {
+        var opacity: Double = 0
+        var scale: CGFloat = 0.5
+    }
+
+    var body: some View {
+        let lighter = Color(nsColor: WaveformScrubber.gradient(for: colour).1)
+        ZStack {
+            Circle()
+                .fill(RadialGradient(colors: [colour.opacity(0.7), colour.opacity(0.25), colour.opacity(0)],
+                                     center: .center, startRadius: 0, endRadius: 28))
+                .frame(width: 56, height: 56)
+            Circle()
+                .fill(RadialGradient(colors: [lighter.opacity(0.8), lighter.opacity(0)],
+                                     center: .center, startRadius: 0, endRadius: 12))
+                .frame(width: 24, height: 24)
+        }
+        .keyframeAnimator(initialValue: Values(), trigger: trigger) { content, v in
+            content.opacity(v.opacity).scaleEffect(v.scale)
+        } keyframes: { _ in
+            KeyframeTrack(\.opacity) {
+                CubicKeyframe(1, duration: 0.18)     // bloom
+                LinearKeyframe(1, duration: 0.2)
+                CubicKeyframe(0.35, duration: 0.45)  // settle to an aura
+                CubicKeyframe(0, duration: 0.5)
+            }
+            KeyframeTrack(\.scale) {
+                SpringKeyframe(1.05, duration: 0.35, spring: .bouncy)
+                CubicKeyframe(0.85, duration: 0.98)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Twelve light streaks burst out from the heart in four shades of the text
+/// colour, leave sparks at their tips that drift down and fade.
+struct HeartFireworks: View {
+    let trigger: Int
+    let colour: Color
+
+    var body: some View {
+        let (deeper, lighter) = WaveformScrubber.gradient(for: colour)
+        let palette = [colour, Color(nsColor: lighter), .white, Color(nsColor: deeper)]
+        Color.clear
+            .frame(width: 64, height: 64)
+            .keyframeAnimator(initialValue: 1.0, trigger: trigger) { content, progress in
+                content.overlay {
+                    Canvas { ctx, size in Self.draw(ctx, size: size, progress: progress, palette: palette) }
+                }
+            } keyframes: { _ in
+                KeyframeTrack(\.self) {
+                    MoveKeyframe(0)
+                    LinearKeyframe(1, duration: 0.9)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    nonisolated private static func draw(_ ctx: GraphicsContext, size: CGSize, progress p: Double, palette: [Color]) {
+        guard p < 1 else { return }
+        let c = CGPoint(x: size.width / 2, y: size.height / 2)
+        let out = 1 - pow(1 - p, 3)                       // fast start, gentle finish
+        if p < 0.25 {                                      // quick flash at the start
+            let r = 6 + 10 * p / 0.25
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)),
+                     with: .color(palette[1].opacity((0.25 - p) * 1.6)))
+        }
+        for i in 0..<12 {
+            let angle = (Double(i) * 30 + (i % 2 == 1 ? 8 : 0)) * .pi / 180
+            let dir = CGVector(dx: cos(angle), dy: sin(angle))
+            let start = 7 + 14 * out
+            let length = 7 * (1 - p) + 1.5
+            let drop = 5 * p * p                           // a little gravity
+            let a = CGPoint(x: c.x + dir.dx * start, y: c.y + dir.dy * start + drop)
+            let b = CGPoint(x: c.x + dir.dx * (start + length), y: c.y + dir.dy * (start + length) + drop)
+            var streak = Path()
+            streak.move(to: a)
+            streak.addLine(to: b)
+            let colour = palette[i % palette.count]
+            ctx.stroke(streak, with: .color(colour.opacity(pow(1 - p, 1.5))),
+                       style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+            let d = (i % 2 == 0 ? 2.8 : 2.2) * (1 - p * 0.5)
+            let tip = CGPoint(x: c.x + dir.dx * (start + length + 1.5), y: c.y + dir.dy * (start + length + 1.5) + drop)
+            ctx.fill(Path(ellipseIn: CGRect(x: tip.x - d / 2, y: tip.y - d / 2, width: d, height: d)),
+                     with: .color(colour.opacity(1 - p)))
         }
     }
 }

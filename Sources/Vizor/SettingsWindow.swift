@@ -53,6 +53,13 @@ final class VizorSettings: ObservableObject {
         }
     }
 
+    /// What happens around the heart when you like a song.
+    enum LikeAnimation: String, CaseIterable, Identifiable {
+        case glow, fireworks, sparks, off
+        var id: String { rawValue }
+        var label: String { rawValue.capitalized }
+    }
+
     /// How song progress is drawn in the open player.
     enum ProgressStyle: String, CaseIterable, Identifiable {
         case waveform, bar
@@ -79,7 +86,7 @@ final class VizorSettings: ObservableObject {
     @Published var progressStyle: ProgressStyle { didSet { defaults.set(progressStyle.rawValue, forKey: "progressStyle") } }
     @Published var playheadGlow: Bool { didSet { defaults.set(playheadGlow, forKey: "playheadGlow") } }
     @Published var timeAbovePlayhead: Bool { didSet { defaults.set(timeAbovePlayhead, forKey: "timeAbovePlayhead") } }
-    @Published var likeBurst: Bool { didSet { defaults.set(likeBurst, forKey: "likeBurst") } }
+    @Published var likeAnimation: LikeAnimation { didSet { defaults.set(likeAnimation.rawValue, forKey: "likeAnimation") } }
     @Published var vividAlbumColour: Bool { didSet { defaults.set(vividAlbumColour, forKey: "vividAlbumColour") } }
     @Published var showLyricsButton: Bool { didSet { defaults.set(showLyricsButton, forKey: "showLyricsButton") } }
 
@@ -91,7 +98,7 @@ final class VizorSettings: ObservableObject {
             "showArtist": true, "artistSide": ArtistSide.right.rawValue,
             "volumeSide": VolumeSide.right.rawValue,
             "progressStyle": ProgressStyle.waveform.rawValue,
-            "playheadGlow": true, "timeAbovePlayhead": true, "likeBurst": true, "vividAlbumColour": true,
+            "playheadGlow": true, "timeAbovePlayhead": true, "vividAlbumColour": true,
             "showLyricsButton": true,
         ])
         // Earlier versions had a two-way "Album colour / White" setting.
@@ -117,7 +124,13 @@ final class VizorSettings: ObservableObject {
         progressStyle = ProgressStyle(rawValue: defaults.string(forKey: "progressStyle") ?? "") ?? .waveform
         playheadGlow = defaults.bool(forKey: "playheadGlow")
         timeAbovePlayhead = defaults.bool(forKey: "timeAbovePlayhead")
-        likeBurst = defaults.bool(forKey: "likeBurst")
+        // Earlier versions had an on/off "Like animation" toggle.
+        if defaults.object(forKey: "likeAnimation") == nil {
+            let wasOn = defaults.object(forKey: "likeBurst") as? Bool ?? true
+            defaults.set((wasOn ? LikeAnimation.glow : LikeAnimation.off).rawValue, forKey: "likeAnimation")
+        }
+        defaults.removeObject(forKey: "likeBurst")
+        likeAnimation = LikeAnimation(rawValue: defaults.string(forKey: "likeAnimation") ?? "") ?? .glow
         vividAlbumColour = defaults.bool(forKey: "vividAlbumColour")
         showLyricsButton = defaults.bool(forKey: "showLyricsButton")
     }
@@ -301,7 +314,10 @@ struct AppearancePane: View {
                 Toggle("Glow around the playhead", isOn: $settings.playheadGlow)
                     .disabled(settings.progressStyle != .waveform)
                 Toggle("Time above the playhead", isOn: $settings.timeAbovePlayhead)
-                Toggle("Like animation", isOn: $settings.likeBurst)
+                Picker("Like animation", selection: $settings.likeAnimation) {
+                    ForEach(VizorSettings.LikeAnimation.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
                 Toggle("Lyrics button", isOn: $settings.showLyricsButton)
                 Text("Lyrics come from LRCLIB (lrclib.net), a free community lyrics database. When you open lyrics, the song's title, artist, album and length are sent there to find them.")
                     .font(.caption).foregroundStyle(.secondary)
