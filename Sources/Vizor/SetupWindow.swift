@@ -42,9 +42,9 @@ final class SetupWindowController {
 }
 
 struct SetupView: View {
-    static let size = CGSize(width: 520, height: 480)
+    static let size = CGSize(width: 520, height: 540)
 
-    enum Step: Int { case welcome, create, clientID, connect, fixAccess, done }
+    enum Step: Int { case welcome, create, clientID, addUser, connect, fixAccess, done }
 
     @ObservedObject var web = SpotifyWeb.shared
     @State private var step: Step = SpotifyWeb.shared.isConnected ? .done : .welcome
@@ -54,7 +54,7 @@ struct SetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StepDots(current: dotIndex, count: 4)
+            StepDots(current: dotIndex, count: 5)
                 .padding(.bottom, 20)
                 .opacity(step == .welcome ? 0 : 1)
 
@@ -63,6 +63,7 @@ struct SetupView: View {
                 case .welcome: welcome
                 case .create: create
                 case .clientID: clientID
+                case .addUser: addUser
                 case .connect: connect
                 case .fixAccess: fixAccess
                 case .done: done
@@ -84,6 +85,11 @@ struct SetupView: View {
         .onChange(of: web.isConnected) { route() }
         .onChange(of: web.isChecking) { route() }
         .onChange(of: web.issue) { route() }
+        // Coming back from the browser with the Client ID copied: fill it in.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            pickUpCopiedClientID()
+        }
+        .onChange(of: step) { if step == .clientID { pickUpCopiedClientID() } }
         .task {
             if web.isConnected {
                 await web.checkAccess()
@@ -109,8 +115,9 @@ struct SetupView: View {
         switch step {
         case .welcome, .create: return 0
         case .clientID: return 1
-        case .connect, .fixAccess: return 2
-        case .done: return 3
+        case .addUser: return 2
+        case .connect, .fixAccess: return 3
+        case .done: return 4
         }
     }
 
@@ -122,8 +129,16 @@ struct SetupView: View {
                 .font(.system(size: 46))
                 .foregroundStyle(spotifyGreen)
                 .accessibilityHidden(true)
-            StepHeader(title: "Add ♥ and repeat one",
-                       subtitle: "Vizor already plays, pauses, skips, seeks and changes volume. Connecting your Spotify account adds Liked Songs and repeat one.")
+            StepHeader(title: "Connect your Spotify account",
+                       subtitle: "Vizor already plays, pauses, skips, seeks and changes volume. Connecting adds:")
+            VStack(alignment: .leading, spacing: 8) {
+                Label("♥ to save songs to Liked Songs", systemImage: "heart.fill")
+                Label("Repeat one song", systemImage: "repeat.1")
+                Label("Play on your phone, speakers or TV", systemImage: "hifispeaker.2.fill")
+            }
+            .foregroundStyle(.primary)
+            .symbolRenderingMode(.hierarchical)
+            Divider()
             VStack(alignment: .leading, spacing: 10) {
                 Label("About two minutes", systemImage: "clock")
                 Label("Needs Spotify Premium", systemImage: "star")
@@ -148,8 +163,9 @@ struct SetupView: View {
                 CopyRow(label: "App description", value: "Spotify player in my MacBook notch")
                 CopyRow(label: "Redirect URI", value: SpotifyWeb.redirectURI, note: "Paste, then click Add")
             }
-            Text("Then tick **Web API**, agree to the terms and click **Save**.")
+            Text("Then tick **Web API**, agree to the terms and click **Save**. Vizor fills in the Client ID for you if you copy it on the next page.")
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -173,7 +189,8 @@ struct SetupView: View {
             }
             if !draftID.isEmpty {
                 if draftIsValid {
-                    Label("Looks right", systemImage: "checkmark.circle.fill")
+                    Label(pickedUpFromClipboard ? "Found it in your clipboard" : "Looks right",
+                          systemImage: "checkmark.circle.fill")
                         .foregroundStyle(spotifyGreen)
                 } else {
                     Label("That doesn't look like a Client ID. It's the 32-character code under Basic Information, not the Client secret.",
@@ -182,6 +199,28 @@ struct SetupView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+
+    /// Spotify only lets accounts on the app's user list sign in. Doing this
+    /// before connecting saves a confusing "not registered" error afterwards.
+    private var addUser: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            StepHeader(title: "Add yourself as a user",
+                       subtitle: "Spotify only lets people on your app's user list sign in, even you.")
+            Button {
+                NSWorkspace.shared.open(web.userManagementURL)
+            } label: {
+                Label("Open User Management", systemImage: "arrow.up.forward.app")
+            }
+            .controlSize(.large)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("1. Type your name and the email address you use for Spotify.")
+                Text("2. Click **Add user**.")
+                Text("3. Come back here and click **Continue**.")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(.secondary)
         }
     }
 
@@ -273,7 +312,7 @@ struct SetupView: View {
                 .symbolEffect(.bounce, value: step)
                 .accessibilityHidden(true)
             StepHeader(title: "You're connected",
-                       subtitle: "Point at the notch and tap ♥ to save a song to Liked Songs, or tap repeat until it shows a 1 to repeat one song.")
+                       subtitle: "Point at the notch and tap ♥ to save a song to Liked Songs, tap repeat until it shows a 1 to repeat one song, or tap the speakers to play somewhere else.")
             if web.isChecking {
                 Status(text: "Checking your Spotify account…")
             }
@@ -301,10 +340,15 @@ struct SetupView: View {
                 Button("Continue") { goToConnect() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!draftIsValid)
+            case .addUser:
+                Button("Back") { step = .clientID }
+                Spacer()
+                Button("Continue") { step = .connect }
+                    .keyboardShortcut(.defaultAction)
             case .connect:
                 Button("Back") {
                     web.cancelConnect()
-                    step = .clientID
+                    step = .addUser
                 }
                 Spacer()
             case .fixAccess:
@@ -333,7 +377,21 @@ struct SetupView: View {
     private func goToConnect() {
         guard draftIsValid else { return }
         web.clientID = draftID.trimmingCharacters(in: .whitespacesAndNewlines)
-        step = .connect
+        step = .addUser
+    }
+
+    @State private var pickedUpFromClipboard = false
+
+    /// On the Client ID step, a 32-character code in the clipboard is almost
+    /// certainly the Client ID just copied from Spotify, so fill it in.
+    private func pickUpCopiedClientID() {
+        guard step == .clientID, !draftIsValid,
+              let text = NSPasteboard.general.string(forType: .string)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              SpotifyWeb.isClientIDFormatValid(text)
+        else { return }
+        draftID = text
+        pickedUpFromClipboard = true
     }
 }
 

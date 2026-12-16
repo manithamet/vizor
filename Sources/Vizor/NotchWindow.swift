@@ -66,11 +66,11 @@ final class NotchWindowController {
         Publishers.MergeMany([
             settings.$marqueeWidth.map { _ in () }.eraseToAnyPublisher(),
             settings.$showAlbumArt.map { _ in () }.eraseToAnyPublisher(),
-            settings.$showVisualizer.map { _ in () }.eraseToAnyPublisher(),
+            settings.$notchIndicator.map { _ in () }.eraseToAnyPublisher(),
             // The open player's height depends on these.
             settings.$progressStyle.map { _ in () }.eraseToAnyPublisher(),
             settings.$timeAbovePlayhead.map { _ in () }.eraseToAnyPublisher(),
-            model.$showingLyrics.map { _ in () }.eraseToAnyPublisher(),
+            model.$panel.map { _ in () }.eraseToAnyPublisher(),
         ])
         .receive(on: RunLoop.main)
         .sink { [weak self] in self?.layout() }

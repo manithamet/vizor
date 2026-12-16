@@ -3,7 +3,8 @@
 //  Vizor
 //
 //  Spotify Web API: sign-in (Authorization Code + PKCE with a loopback
-//  redirect), Liked Songs, repeat (off / context / track) and shuffle.
+//  redirect), Liked Songs, repeat (off / context / track), shuffle and
+//  Spotify Connect devices.
 //  The desktop app's AppleScript can't like songs or set repeat-one, so
 //  these go through the user's account.
 //
@@ -278,11 +279,52 @@ final class SpotifyWeb: ObservableObject {
         (try? await call("PUT", "/v1/me/player/shuffle", ["state": on ? "true" : "false"])) != nil
     }
 
+    // MARK: - Spotify Connect devices
+
+    /// A phone, speaker, TV or computer that can play Spotify.
+    struct Device: Decodable, Identifiable, Equatable {
+        let id: String?
+        let name: String
+        let type: String
+        let is_active: Bool
+        let is_restricted: Bool?
+
+        /// SF Symbol for Spotify's device type.
+        var symbol: String {
+            switch type.lowercased() {
+            case "computer": return "laptopcomputer"
+            case "smartphone": return "iphone"
+            case "tablet": return "ipad"
+            case "tv", "castvideo", "stb": return "tv"
+            case "speaker", "castaudio", "avr", "audiodongle": return "hifispeaker"
+            case "gameconsole": return "gamecontroller"
+            case "automobile": return "car"
+            default: return "hifispeaker"
+            }
+        }
+    }
+
+    /// nil when the request failed.
+    func devices() async -> [Device]? {
+        struct Reply: Decodable { let devices: [Device] }
+        guard let data = try? await call("GET", "/v1/me/player/devices", [:]),
+              let reply = try? JSONDecoder().decode(Reply.self, from: data)
+        else { return nil }
+        return reply.devices
+    }
+
+    /// Moves playback to the device and keeps it playing.
+    func transferPlayback(to deviceID: String) async -> Bool {
+        let body = try? JSONSerialization.data(withJSONObject: ["device_ids": [deviceID], "play": true])
+        return (try? await call("PUT", "/v1/me/player", [:], body: body)) != nil
+    }
+
     // MARK: - HTTP
 
     private static let log = Logger(subsystem: "com.manithamet.vizor", category: "web")
 
-    private func call(_ method: String, _ path: String, _ query: [String: String]) async throws -> Data {
+    private func call(_ method: String, _ path: String, _ query: [String: String],
+                      body: Data? = nil) async throws -> Data {
         guard isConnected else { throw URLError(.userAuthenticationRequired) }
         let area = Self.area(of: path)
         if let until = pausedUntil[area], until > Date() {
@@ -294,6 +336,10 @@ final class SpotifyWeb: ObservableObject {
         var req = URLRequest(url: url.url!)
         req.httpMethod = method
         req.timeoutInterval = 10
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
 
         for attempt in 0..<2 {
             req.setValue("Bearer \(try await token(forceRefresh: attempt > 0))", forHTTPHeaderField: "Authorization")

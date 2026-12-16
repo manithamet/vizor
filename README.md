@@ -2,10 +2,11 @@
 
 A lean Spotify player that lives in your MacBook's notch.
 
-- **Closed:** album art, the song title and artist scrolling on either side of the camera (or the title alone across both sides), plus a small visualizer.
-- **Settings:** artist on/off and side, one text colour (album colour, white or custom), text width, scroll speed, album art, visualizer, hide when paused, hover delay, which top corner the volume sits in, and the menu bar icon. Settings has General, Appearance and Spotify tabs; open it from the gear in the open player, the Vizor icon in the menu bar, or by opening Vizor again from Spotlight.
+- **Closed:** album art, the song title and artist scrolling on either side of the camera (or the title alone across both sides), plus a small mirrored disco ball that turns while music plays, with a ring that fills as the song goes on. Optionally, the line being sung shows in place of the title.
+- **Settings:** artist on/off and side, one text colour (album colour, white or custom), text width, scroll speed, album art, song indicator (disco ball, ball without ring, ring or off) the ball's style (mostly the album colour, club lights, or a quiet studio) and whether it spins, lyric line in the notch, lyrics and devices buttons, hide when paused, hover delay, which top corner the volume sits in, and the menu bar icon. Settings has General, Appearance and Spotify tabs; open it from the gear in the open player, the Vizor icon in the menu bar, or by opening Vizor again from Spotlight.
 - **Hover:** the notch grows into a player with artwork, a seekable progress bar, shuffle, previous, play/pause, next, repeat (off → all → one), a heart that adds the song to Liked Songs, and a volume control in one top corner with the Settings gear in the other (point at the speaker for a slider, tap it to mute).
-- **Lyrics:** tap the lyrics button beside the gear and the art row turns into four large lines that follow the song (click a line to jump to it). Lyrics come from [LRCLIB](https://lrclib.net), a free community database; only the song's title, artist, album and length are sent, and only while lyrics are open. The button can be hidden in Settings.
+- **Devices:** tap the speakers button beside the gear to see your phones, speakers and TVs, and tap one to move the music there (Spotify Connect; needs the Spotify connection).
+- **Lyrics:** tap the lyrics button beside the gear and the art row turns into four large lines that follow the song (click a line to jump to it). Lyrics come from [LRCLIB](https://lrclib.net), a free community database; only the song's title, artist, album and length are sent, and only while lyrics are open (or, with the lyric line in the notch turned on, once per song). The button can be hidden in Settings.
 - **Hidden notch:** when the notch is tucked behind the camera (paused with "Hide when paused" on, or no music), point at the camera and a small ▶ peeks out on that side. Click it to resume; it never grows into the full player on its own. With Spotify closed or nothing loaded it shows ▶? instead; click it to open Spotify in the background and play.
 - **Design:** follows Apple's Human Interface Guidelines: the notch stays black like the hardware, motion uses springs and SF Symbols effects, Reduce Motion is respected, and every control has a VoiceOver label.
 - Spotify only. Nothing else: no calendar, shelf, HUDs or other music apps.
@@ -22,12 +23,13 @@ This builds `dist/Vizor.app`, copies it to `/Applications` and launches it. Vizo
 
 ## Connecting Spotify
 
-Liking songs and repeat-one go through your Spotify account (Spotify's Mac app doesn't let other apps do these). On first launch Vizor walks you through it:
+Liking songs, repeat-one and playing on other devices go through your Spotify account (Spotify's Mac app doesn't let other apps do these). On first launch Vizor walks you through it:
 
 1. Create an app at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and tick **Web API**.
 2. Add the redirect URI `http://127.0.0.1:43821/callback`.
-3. Under **User Management**, add your Spotify account.
-4. Paste the app's Client ID into Vizor and click **Connect**.
+3. Copy the app's Client ID; Vizor fills it in when you come back.
+4. Under **User Management**, add your Spotify account.
+5. Click **Connect**.
 
 Spotify requires the developer app's owner to have **Premium**. Without connecting, Vizor still shows what's playing and does play/pause, skip, seek, shuffle and repeat on/off.
 

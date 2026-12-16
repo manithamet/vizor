@@ -40,7 +40,7 @@ final class VizorSettings: ObservableObject {
         var label: String { rawValue.capitalized }
     }
 
-    /// One colour for the song title and artist (plus visualizer and progress bar).
+    /// One colour for the song title and artist (plus song indicator and progress bar).
     enum TextColour: String, CaseIterable, Identifiable {
         case album, white, custom
         var id: String { rawValue }
@@ -58,6 +58,20 @@ final class VizorSettings: ObservableObject {
         case glow, fireworks, sparks, off
         var id: String { rawValue }
         var label: String { rawValue.capitalized }
+    }
+
+    /// What sits at the far end of the closed notch.
+    enum NotchIndicator: String, CaseIterable, Identifiable {
+        case discoBall, discoBallOnly, ring, off
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .discoBall: return "Disco ball"
+            case .discoBallOnly: return "Ball, no ring"
+            case .ring: return "Ring"
+            case .off: return "Off"
+            }
+        }
     }
 
     /// How song progress is drawn in the open player.
@@ -79,7 +93,9 @@ final class VizorSettings: ObservableObject {
     @Published var textColour: TextColour { didSet { defaults.set(textColour.rawValue, forKey: "textColour") } }
     @Published var customColour: Color { didSet { defaults.set(Self.hex(from: customColour), forKey: "customColour") } }
     @Published var showAlbumArt: Bool { didSet { defaults.set(showAlbumArt, forKey: "showAlbumArt") } }
-    @Published var showVisualizer: Bool { didSet { defaults.set(showVisualizer, forKey: "showVisualizer") } }
+    @Published var discoSpins: Bool { didSet { defaults.set(discoSpins, forKey: "discoSpins") } }
+    @Published var discoStyle: DiscoBall.Style { didSet { defaults.set(discoStyle.rawValue, forKey: "discoStyle") } }
+    @Published var notchIndicator: NotchIndicator { didSet { defaults.set(notchIndicator.rawValue, forKey: "notchIndicator") } }
     @Published var hideWhenPaused: Bool { didSet { defaults.set(hideWhenPaused, forKey: "hideWhenPaused") } }
     @Published var hoverDelay: HoverDelay { didSet { defaults.set(hoverDelay.rawValue, forKey: "hoverDelay") } }
     @Published var volumeSide: VolumeSide { didSet { defaults.set(volumeSide.rawValue, forKey: "volumeSide") } }
@@ -89,17 +105,20 @@ final class VizorSettings: ObservableObject {
     @Published var likeAnimation: LikeAnimation { didSet { defaults.set(likeAnimation.rawValue, forKey: "likeAnimation") } }
     @Published var vividAlbumColour: Bool { didSet { defaults.set(vividAlbumColour, forKey: "vividAlbumColour") } }
     @Published var showLyricsButton: Bool { didSet { defaults.set(showLyricsButton, forKey: "showLyricsButton") } }
+    @Published var showDevicesButton: Bool { didSet { defaults.set(showDevicesButton, forKey: "showDevicesButton") } }
+    /// The closed notch shows the line being sung in place of the song title.
+    @Published var lyricLineInNotch: Bool { didSet { defaults.set(lyricLineInNotch, forKey: "lyricLineInNotch") } }
 
     private init() {
         defaults.register(defaults: [
             "showMenuBarIcon": true, "marqueeWidth": 90.0, "scrollSpeed": ScrollSpeed.normal.rawValue,
-            "showAlbumArt": true, "showVisualizer": true,
+            "showAlbumArt": true, "discoStyle": DiscoBall.Style.album.rawValue, "discoSpins": true,
             "hideWhenPaused": false, "hoverDelay": HoverDelay.short.rawValue,
             "showArtist": true, "artistSide": ArtistSide.right.rawValue,
             "volumeSide": VolumeSide.right.rawValue,
             "progressStyle": ProgressStyle.waveform.rawValue,
             "playheadGlow": true, "timeAbovePlayhead": true, "vividAlbumColour": true,
-            "showLyricsButton": true,
+            "showLyricsButton": true, "showDevicesButton": true, "lyricLineInNotch": false,
         ])
         // Earlier versions had a two-way "Album colour / White" setting.
         if defaults.object(forKey: "textColour") == nil {
@@ -116,7 +135,16 @@ final class VizorSettings: ObservableObject {
         customColour = Self.colour(fromHex: defaults.string(forKey: "customColour") ?? "")
             ?? Self.colour(fromHex: Self.defaultCustomColourHex)!
         showAlbumArt = defaults.bool(forKey: "showAlbumArt")
-        showVisualizer = defaults.bool(forKey: "showVisualizer")
+        // Earlier versions had an on/off visualizer in this spot.
+        if defaults.object(forKey: "notchIndicator") == nil {
+            let wasOn = defaults.object(forKey: "showVisualizer") as? Bool ?? true
+            defaults.set((wasOn ? NotchIndicator.discoBall : NotchIndicator.off).rawValue, forKey: "notchIndicator")
+        }
+        defaults.removeObject(forKey: "showVisualizer")
+        notchIndicator = NotchIndicator(rawValue: defaults.string(forKey: "notchIndicator") ?? "") ?? .discoBall
+        defaults.removeObject(forKey: "discoPalette")   // replaced by the ball style
+        discoSpins = defaults.bool(forKey: "discoSpins")
+        discoStyle = DiscoBall.Style(rawValue: defaults.string(forKey: "discoStyle") ?? "") ?? .album
         hideWhenPaused = defaults.bool(forKey: "hideWhenPaused")
         hoverDelay = HoverDelay(rawValue: defaults.string(forKey: "hoverDelay") ?? "") ?? .short
         volumeSide = VolumeSide(rawValue: defaults.string(forKey: "volumeSide") ?? "") ?? .right
@@ -133,6 +161,8 @@ final class VizorSettings: ObservableObject {
         likeAnimation = LikeAnimation(rawValue: defaults.string(forKey: "likeAnimation") ?? "") ?? .glow
         vividAlbumColour = defaults.bool(forKey: "vividAlbumColour")
         showLyricsButton = defaults.bool(forKey: "showLyricsButton")
+        showDevicesButton = defaults.bool(forKey: "showDevicesButton")
+        lyricLineInNotch = defaults.bool(forKey: "lyricLineInNotch")
     }
 
     // MARK: - Colour storage (#RRGGBB in sRGB)
@@ -296,14 +326,31 @@ struct AppearancePane: View {
                 }
                 Toggle("Vivid album colours", isOn: $settings.vividAlbumColour)
                     .disabled(settings.textColour != .album)
-                Text("Used for the song title and artist, the visualizer, and the progress bar. Vivid brightens the colour taken from album art so it always reads clearly.")
+                Text("Used for the song title and artist, the song indicator, and the progress bar. Vivid brightens the colour taken from album art so it always reads clearly.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Notch") {
                 Toggle("Show album art", isOn: $settings.showAlbumArt)
-                Toggle("Show visualizer", isOn: $settings.showVisualizer)
+                Toggle("Lyric line instead of the song title", isOn: $settings.lyricLineInNotch)
+                Text("Shows the line being sung, when the song has time-synced lyrics. Lyrics are looked up on LRCLIB for every song while this is on.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker("Song indicator", selection: $settings.notchIndicator) {
+                    ForEach(VizorSettings.NotchIndicator.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Ball style", selection: $settings.discoStyle) {
+                    ForEach(DiscoBall.Style.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(settings.notchIndicator != .discoBall && settings.notchIndicator != .discoBallOnly)
+                Toggle("Spin the ball", isOn: $settings.discoSpins)
+                    .disabled(settings.notchIndicator != .discoBall && settings.notchIndicator != .discoBallOnly)
+                Text("The disco ball turns while music plays; its ring fills as the song goes on. Album reflects mostly the album colour with a few others here and there, Club coloured stage lights, and Studio a quiet room with one warm light. Turn off spinning to save battery: the ball holds still and the ring still fills.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Player") {
@@ -320,6 +367,10 @@ struct AppearancePane: View {
                 .pickerStyle(.segmented)
                 Toggle("Lyrics button", isOn: $settings.showLyricsButton)
                 Text("Lyrics come from LRCLIB (lrclib.net), a free community lyrics database. When you open lyrics, the song's title, artist, album and length are sent there to find them.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Devices button", isOn: $settings.showDevicesButton)
+                Text("Move the music to your phone, speakers or TV. Needs the Spotify connection.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Picker("Volume side", selection: $settings.volumeSide) {
@@ -351,7 +402,7 @@ struct SpotifyPane: View {
                         Button("Connect…") { SetupWindowController.shared.show() }
                     }
                 }
-                Text("Connecting enables the heart (Liked Songs) and repeat one. Play, skip, seek, shuffle and volume work without it.")
+                Text("Connecting enables the heart (Liked Songs), repeat one and playing on other devices. Play, skip, seek, shuffle and volume work without it.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

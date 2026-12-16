@@ -5,7 +5,8 @@
 //  Lyrics for the open player's lyrics view. Spotify doesn't offer lyrics to
 //  other apps, so they come from LRCLIB (lrclib.net), a free, community-run
 //  lyrics database with time-stamped ("synced") lyrics. Vizor only asks when
-//  the lyrics view is open, and sends just the song's title, artist, album
+//  the lyrics view is open (or, with "Lyric line instead of the song title"
+//  on, once per song), and sends just the song's title, artist, album
 //  and length. Results are kept in memory so each song is fetched once.
 //
 
