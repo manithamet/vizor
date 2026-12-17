@@ -193,7 +193,7 @@ struct NotchRootView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(shapeAnimation, value: phase)
+        .animation(shapeAnimation(to: phase), value: phase)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.65), value: model.isHovering)
         .preferredColorScheme(.dark)
     }
@@ -207,8 +207,13 @@ struct NotchRootView: View {
         }
     }
 
-    private var shapeAnimation: Animation {
-        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.8)
+    /// Opening keeps a hint of bounce. Shrinking settles without overshoot:
+    /// a bouncy spring would dip a few points below the camera housing for a
+    /// moment before coming back, which looks like the notch shrinking.
+    private func shapeAnimation(to phase: Phase) -> Animation {
+        if reduceMotion { return .easeInOut(duration: 0.2) }
+        return phase == .open ? .spring(response: 0.42, dampingFraction: 0.8)
+                              : .spring(response: 0.38, dampingFraction: 1)
     }
 
     private var openTransition: AnyTransition {
