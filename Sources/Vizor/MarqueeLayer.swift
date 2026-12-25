@@ -26,6 +26,9 @@ struct LayerMarquee: NSViewRepresentable {
     var start: Date
     /// Shows the stretch of the line this far in (the right half of a split title).
     var windowOffset: CGFloat = 0
+    /// Scroll once the text is wider than this; nil means the view's own width.
+    /// The halves of a split title share one value so they always scroll together.
+    var scrollsBeyond: CGFloat?
     var copies = 2
     /// How much of each edge fades out while scrolling, as a fraction of the width (0 = sharp).
     var leadingFade = 0.06
@@ -86,6 +89,7 @@ final class MarqueeLayerView: NSView {
         current = m
         let looksChanged = old == nil || old!.text != m.text || old!.size != m.size || old!.weight != m.weight
             || old!.colour != m.colour || old!.copies != m.copies || old!.gap != m.gap
+            || overflows(old!) != overflows(m)
         if looksChanged { redraw(m) }
         let motionChanged = looksChanged || old!.start != m.start || old!.speed != m.speed
             || old!.pause != m.pause || old!.windowOffset != m.windowOffset || old!.width != m.width
@@ -98,7 +102,7 @@ final class MarqueeLayerView: NSView {
         return ceil((m.text as NSString).size(withAttributes: [.font: font]).width)
     }
 
-    private func overflows(_ m: LayerMarquee) -> Bool { textWidth(m) > m.width }
+    private func overflows(_ m: LayerMarquee) -> Bool { textWidth(m) > (m.scrollsBeyond ?? m.width) }
 
     /// Draws the copies of the text once, at the screen's pixel density.
     private func redraw(_ m: LayerMarquee) {

@@ -52,10 +52,25 @@ final class NotchModel: ObservableObject {
 
     var marqueeWidth: CGFloat { CGFloat(settings.marqueeWidth) }
     var artSize: CGFloat { max(notchHeight - 10, 14) }
-    var leftWingWidth: CGFloat { (settings.showAlbumArt ? artSize + 8 : 0) + marqueeWidth + 16 }
-    var rightWingWidth: CGFloat { (settings.notchIndicator != .off ? artSize + 2 : 0) + marqueeWidth + 16 }
+    /// Width of the song indicator at the far end of the right wing; 0 when off.
+    var indicatorSize: CGFloat {
+        switch settings.notchIndicator {
+        case .discoBall, .discoBallOnly: return artSize - 3
+        case .ring: return artSize - 6
+        case .off: return 0
+        }
+    }
+    /// What the album art and the indicator take from their wing, with the 8 pt gap to the text.
+    private var leftExtra: CGFloat { settings.showAlbumArt ? artSize + 8 : 0 }
+    private var rightExtra: CGFloat { indicatorSize > 0 ? indicatorSize + 8 : 0 }
+    var leftWingWidth: CGFloat { leftExtra + marqueeWidth + 16 }
+    var rightWingWidth: CGFloat { rightExtra + marqueeWidth + 16 }
     /// Both wings get the wider width so the notch stays centred.
     var wingWidth: CGFloat { max(leftWingWidth, rightWingWidth) }
+    /// Text fills whatever its wing has left, so a wing without art or an
+    /// indicator shows more text instead of an empty gap.
+    var leftTextWidth: CGFloat { wingWidth - 16 - leftExtra }
+    var rightTextWidth: CGFloat { wingWidth - 16 - rightExtra }
     var closedSize: CGSize {
         CGSize(width: notchWidth + 2 * wingWidth + 2 * Self.closedTopRadius, height: notchHeight)
     }
@@ -265,10 +280,10 @@ struct ClosedView: View {
                     DiscoBallIndicator(showRing: settings.notchIndicator == .discoBall, colour: model.colour,
                                        style: settings.discoStyle, spins: settings.discoSpins,
                                        playing: player.isPlaying)
-                        .frame(width: model.artSize - 3, height: model.artSize - 3)
+                        .frame(width: model.indicatorSize, height: model.indicatorSize)
                 case .ring:
                     ProgressRingIndicator(colour: model.colour)
-                        .frame(width: model.artSize - 6, height: model.artSize - 6)
+                        .frame(width: model.indicatorSize, height: model.indicatorSize)
                 case .off:
                     EmptyView()
                 }
@@ -307,16 +322,17 @@ struct ClosedView: View {
     /// Artist on the chosen side and the title on the other; with the artist
     /// hidden, the title runs across both wings.
     @ViewBuilder private func wingText(_ wing: Wing) -> some View {
+        let width = wing == .left ? model.leftTextWidth : model.rightTextWidth
         if !settings.showArtist {
             SplitTickerSegment(side: wing == .left ? .left : .right, text: titleText,
                                size: 11, weight: .semibold, color: model.colour,
-                               segmentWidth: model.marqueeWidth, start: tickerStart)
+                               segmentWidth: width, leftWidth: model.leftTextWidth, start: tickerStart)
         } else if (wing == .left) == (settings.artistSide == .left) {
             MarqueeText(text: player.artist, size: 11, weight: .medium, color: model.colour,
-                        width: model.marqueeWidth)
+                        width: width)
         } else {
             MarqueeText(text: titleText, size: 11, weight: .semibold, color: model.colour,
-                        width: model.marqueeWidth)
+                        width: width)
                 .id(lyricLine == nil ? "title" : "lyric")
                 .transition(.opacity)
         }
@@ -1476,6 +1492,8 @@ struct SplitTickerSegment: View {
     var weight: Font.Weight
     var color: Color
     var segmentWidth: CGFloat
+    /// Width of the left half: where the right half picks the line up.
+    var leftWidth: CGFloat
     var start: Date
     var speed: Double = VizorSettings.shared.scrollSpeed.pointsPerSecond
     var pause: Double = 1.6
@@ -1501,13 +1519,13 @@ struct SplitTickerSegment: View {
     /// the left half (three copies cover both at any point in the loop). Only
     /// the outer edges fade; the inner edges meet the camera housing.
     @ViewBuilder private var ticker: some View {
-        let overflow = MarqueeText.measure(text, size: size, weight: weight) > segmentWidth
+        let overflow = MarqueeText.measure(text, size: size, weight: weight) > leftWidth
         if !overflow && side == .right {
             Color.clear.frame(width: segmentWidth)
         } else {
             LayerMarquee(text: text, size: size, weight: MarqueeText.nsWeight(weight), colour: NSColor(color),
                          width: segmentWidth, speed: speed, pause: pause, gap: gap, start: start,
-                         windowOffset: side == .right ? segmentWidth : 0, copies: 3,
+                         windowOffset: side == .right ? leftWidth : 0, scrollsBeyond: leftWidth, copies: 3,
                          leadingFade: side == .left ? 0.08 : 0, trailingFade: side == .right ? 0.08 : 0)
                 .frame(width: segmentWidth, alignment: .leading)
         }
