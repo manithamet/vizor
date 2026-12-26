@@ -368,7 +368,7 @@ struct GeneralPane: View {
                     ForEach(VizorSettings.BatterySaver.allCases) { Text($0.label).tag($0) }
                 }
             } footer: {
-                Footer("The player opens with a plain fade, long titles are cut short, and nothing spins, scrolls or pulses.")
+                Footer("The player opens with a plain fade, text scrolls at a lower frame rate, and nothing spins or pulses.")
             }
 
             Section {

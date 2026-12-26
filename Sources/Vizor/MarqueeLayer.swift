@@ -24,6 +24,9 @@ struct LayerMarquee: NSViewRepresentable {
     var gap: CGFloat
     /// When the loop started; views sharing it stay in step (the split title).
     var start: Date
+    /// Scrolls at 30 frames a second instead of the display's full rate. That took
+    /// WindowServer's share from about 33% of a core to 10% on a 120 Hz display.
+    var savesBattery = false
     /// Shows the stretch of the line this far in (the right half of a split title).
     var windowOffset: CGFloat = 0
     /// Scroll once the text is wider than this; nil means the view's own width.
@@ -94,6 +97,7 @@ final class MarqueeLayerView: NSView {
         if looksChanged { redraw(m) }
         let motionChanged = looksChanged || old!.start != m.start || old!.speed != m.speed
             || old!.pause != m.pause || old!.windowOffset != m.windowOffset || old!.width != m.width
+            || old!.savesBattery != m.savesBattery
         if motionChanged { restartMotion(m) }
         updateFade(m)
     }
@@ -154,6 +158,7 @@ final class MarqueeLayerView: NSView {
         let elapsed = max(0, Date().timeIntervalSince(m.start))
         move.beginTime = strip.convertTime(CACurrentMediaTime(), from: nil) - elapsed
         move.isRemovedOnCompletion = false
+        if m.savesBattery { move.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30) }
         strip.add(move, forKey: "marquee")
     }
 
