@@ -6,6 +6,10 @@
 //  the visible shape, opens when the pointer moves onto the closed notch, and
 //  closes shortly after the pointer leaves the open player.
 //
+//  Watching every mouse movement on screen cost up to half a CPU core while the
+//  mouse moved. Instead an invisible sensor over the closed notch says when the
+//  pointer arrives, and only from then until it leaves is its position checked.
+//
 
 import AppKit
 import Combine
@@ -20,6 +24,52 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// An invisible window over the closed notch that reports the pointer arriving.
+@MainActor
+final class NotchSensor {
+    private final class View: NSView {
+        var onEnter: () -> Void = {}
+        override func mouseEntered(with event: NSEvent) { onEnter() }
+    }
+
+    private let view = View()
+    private let panel = NotchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                   backing: .buffered, defer: false)
+    private(set) var rect = CGRect.zero
+
+    init(below other: NSPanel, onEnter: @escaping () -> Void) {
+        view.onEnter = onEnter
+        panel.contentView = view
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isMovable = false
+        panel.level = NSWindow.Level(rawValue: other.level.rawValue - 1)
+        panel.collectionBehavior = other.collectionBehavior
+        panel.setAccessibilityElement(false)
+        arm()
+        panel.orderFrontRegardless()
+    }
+
+    /// Starts listening, afresh so that an old arrival can't hide the next one.
+    func arm() {
+        view.trackingAreas.forEach(view.removeTrackingArea)
+        view.addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag],
+            owner: view))
+        panel.ignoresMouseEvents = false
+    }
+
+    /// Lets clicks through while the pointer is being followed.
+    func disarm() { panel.ignoresMouseEvents = true }
+
+    func move(to rect: CGRect) {
+        guard rect != self.rect else { return }
+        self.rect = rect
+        panel.setFrame(rect, display: false)
+    }
+}
+
 @MainActor
 final class NotchWindowController {
     static let shared = NotchWindowController()
@@ -27,7 +77,11 @@ final class NotchWindowController {
     private let model = NotchModel.shared
     private let player = SpotifyPlayer.shared
     private var panel: NotchPanel?
-    private var monitors: [Any] = []
+    private var sensor: NotchSensor?
+    /// Checks the pointer's position while it's at the notch or the player is open.
+    private var follower: Timer?
+    private var lastPointer = CGPoint.zero
+    private var lastButtons = 0
     private var closeWork: DispatchWorkItem?
     private var openWork: DispatchWorkItem?
     /// Set by `dismiss()`: the pointer is still over the notch, so don't reopen
@@ -94,14 +148,61 @@ final class NotchWindowController {
             }
             .store(in: &cancellables)
 
-        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
-            Task { @MainActor in self?.mouseMoved() }
-        }) { monitors.append(global) }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
-            Task { @MainActor in self?.mouseMoved() }
-            return event
-        }) { monitors.append(local) }
+        sensor = NotchSensor(below: panel) { [weak self] in self?.follow() }
+        // The closed notch's size follows the song and the settings.
+        player.objectWillChange.merge(with: settings.objectWillChange)
+            .debounce(for: .milliseconds(50), scheduler: RunLoop.main)
+            .sink { [weak self] in self?.placeSensor() }
+            .store(in: &cancellables)
+        placeSensor()
+    }
+
+    // MARK: - Following the pointer
+
+    /// Covers whatever opens the player: the closed notch, or the camera when hidden.
+    private func placeSensor() {
+        guard let sensor, let screen else { return }
+        sensor.move(to: (model.showsClosedNotch ? activeRect(open: false) : cameraRect).intersection(screen.frame))
+        if follower == nil, pointerAtNotch { follow() }
+    }
+
+    private var pointerAtNotch: Bool {
+        (model.showsClosedNotch ? activeRect(open: false) : cameraRect).contains(NSEvent.mouseLocation)
+    }
+
+    private func follow() {
+        guard follower == nil else { return }
+        sensor?.disarm()
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followTick() }
+        }
+        timer.tolerance = 0.01
+        RunLoop.main.add(timer, forMode: .common)
+        follower = timer
+        lastPointer = NSEvent.mouseLocation
+        lastButtons = NSEvent.pressedMouseButtons
+        mouseMoved()
+    }
+
+    private func followTick() {
+        let pointer = NSEvent.mouseLocation, buttons = NSEvent.pressedMouseButtons
+        if pointer != lastPointer || buttons != lastButtons {
+            lastPointer = pointer
+            lastButtons = buttons
+            mouseMoved()
+        }
+        guard !model.isOpen, model.peekSide == nil, openWork == nil, closeWork == nil, !pointerAtNotch else { return }
+        follower?.invalidate(); follower = nil
+        suppressReopen = false
+        if model.isHovering { model.isHovering = false }
+        setIgnoresMouse(true)
+        sensor?.arm()
+        if pointerAtNotch { follow() }   // it came back in the meantime
+    }
+
+    /// Setting this talks to the window server, so only when it changes.
+    private func setIgnoresMouse(_ ignores: Bool) {
+        if let panel, panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
     }
 
     // MARK: - Geometry
@@ -126,6 +227,7 @@ final class NotchWindowController {
         let size = CGSize(width: model.maxOpenSize.width + 40, height: model.maxOpenSize.height + 30)
         panel.setFrame(CGRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height,
                               width: size.width, height: size.height), display: true)
+        placeSensor()
     }
 
     /// The visible shape in screen coordinates.
@@ -135,8 +237,9 @@ final class NotchWindowController {
 
     private func topRect(_ size: CGSize, offset: CGFloat = 0) -> CGRect {
         guard let screen else { return .zero }
+        // A little past the top, so a pointer pushed against the edge counts.
         return CGRect(x: screen.frame.midX + offset - size.width / 2, y: screen.frame.maxY - size.height,
-                      width: size.width, height: size.height)
+                      width: size.width, height: size.height + 2)
     }
 
     /// The camera housing (or where it would be), a little wider so the edges count.
@@ -146,7 +249,6 @@ final class NotchWindowController {
     // MARK: - Hover
 
     private func mouseMoved() {
-        guard let panel else { return }
         let p = NSEvent.mouseLocation
 
         // Mid-drag (volume or progress bar) the pointer may wander outside;
@@ -158,7 +260,7 @@ final class NotchWindowController {
 
         if model.isOpen {
             let inside = activeRect(open: true).insetBy(dx: -8, dy: -8).contains(p)
-            panel.ignoresMouseEvents = !inside
+            setIgnoresMouse(!inside)
             if inside {
                 heldOpen = false
                 closeWork?.cancel(); closeWork = nil
@@ -179,7 +281,7 @@ final class NotchWindowController {
                 suppressReopen = false
             }
             let inside = model.showsClosedNotch && over
-            panel.ignoresMouseEvents = !inside
+            setIgnoresMouse(!inside)
             if model.isHovering != inside { model.isHovering = inside }
             if inside {
                 if openWork == nil {
@@ -200,17 +302,16 @@ final class NotchWindowController {
     /// The notch is hidden behind the camera (paused with Hide when paused, or
     /// no music). Pointing there makes a play bump peek out on that side.
     private func restingMoved(_ p: CGPoint) {
-        guard let panel else { return }
         if model.isHovering { model.isHovering = false }
         let peeking = model.peekSide != nil
         let over = cameraRect.contains(p) || (peeking && peekRect.contains(p))
 
         if suppressReopen {
-            if over { panel.ignoresMouseEvents = true; return }
+            if over { setIgnoresMouse(true); return }
             suppressReopen = false
         }
         // Only the bump itself takes clicks.
-        panel.ignoresMouseEvents = !(peeking && peekRect.contains(p))
+        setIgnoresMouse(!(peeking && peekRect.contains(p)))
 
         if over {
             peekHideWork?.cancel(); peekHideWork = nil
@@ -222,7 +323,7 @@ final class NotchWindowController {
                     guard !self.model.isOpen, !self.model.showsClosedNotch,
                           self.cameraRect.contains(mouse), let screen = self.screen else { return }
                     self.model.peekSide = mouse.x < screen.frame.midX ? .left : .right
-                    self.panel?.ignoresMouseEvents = !self.peekRect.contains(mouse)
+                    self.setIgnoresMouse(!self.peekRect.contains(mouse))
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 }
                 openWork = work
@@ -243,7 +344,7 @@ final class NotchWindowController {
     private func hidePeek() {
         peekHideWork?.cancel(); peekHideWork = nil
         if model.peekSide != nil { model.peekSide = nil }
-        if !model.isOpen { panel?.ignoresMouseEvents = true }
+        if !model.isOpen { setIgnoresMouse(true) }
     }
 
     /// The bump was clicked: resume, or open Spotify and play. The bump slides
@@ -273,8 +374,8 @@ final class NotchWindowController {
         guard model.showsClosedNotch else { return }
         openWork?.cancel(); openWork = nil
         suppressReopen = false
+        heldOpen = true   // first, or the pointer being elsewhere would close it again
         setOpen(true)
-        heldOpen = true
         AccessibilityNotification.LayoutChanged().post()
     }
 
@@ -288,11 +389,12 @@ final class NotchWindowController {
         }
         model.isHovering = false
         model.isOpen = open
-        panel?.ignoresMouseEvents = !open
+        setIgnoresMouse(!open)
         if open {
             // A light tap on Force Touch trackpads as the player opens.
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             player.notchOpened()
+            follow()
         }
     }
 }

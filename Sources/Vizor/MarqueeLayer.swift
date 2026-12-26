@@ -73,8 +73,9 @@ final class MarqueeLayerView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        // Also called when the view joins a window; only a new density needs a redraw.
         if let current {
-            redraw(current)
+            if scale != strip.contentsScale { redraw(current) }
             restartMotion(current)
         }
     }
@@ -97,9 +98,10 @@ final class MarqueeLayerView: NSView {
         updateFade(m)
     }
 
+    private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+
     private func textWidth(_ m: LayerMarquee) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: m.size, weight: m.weight)
-        return ceil((m.text as NSString).size(withAttributes: [.font: font]).width)
+        MarqueeText.measure(m.text, size: m.size, nsWeight: m.weight)
     }
 
     private func overflows(_ m: LayerMarquee) -> Bool { textWidth(m) > (m.scrollsBeyond ?? m.width) }
@@ -118,7 +120,7 @@ final class MarqueeLayerView: NSView {
             }
             return true
         }
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = self.scale
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         strip.contentsScale = scale

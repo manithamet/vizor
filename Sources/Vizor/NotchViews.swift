@@ -1276,8 +1276,6 @@ struct WaveformScrubber: View {
     static let barHeight: CGFloat = 12
     /// Room above the track for the pill and its point.
     static let pillArea: CGFloat = 22
-    /// Extra room around the waveform so its glow is never cut off.
-    private static let glowRoom: CGFloat = 10
 
     static func topPadding(timeAbove: Bool) -> CGFloat { timeAbove ? 8 : 12 }
 
@@ -1297,10 +1295,11 @@ struct WaveformScrubber: View {
         let trackHeight = Self.trackHeight(style)
         let animating = style == .waveform && player.isPlaying && !reduceMotion
         let (from, to) = Self.gradient(for: model.colour)
-        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animating && dragFraction == nil)) { context in
+        // Laying out the player is costly, so this only updates when a time shown
+        // changes. WaveformView moves its lines and playhead by itself in between.
+        TimelineView(SongSeconds(position: player.position(), duration: player.duration, paused: !player.isPlaying)) { _ in
             let duration = max(player.duration, 1)
-            let fraction = dragFraction ?? min(player.position(at: context.date) / duration, 1)
-            let time = context.date.timeIntervalSinceReferenceDate
+            let fraction = dragFraction ?? min(player.position() / duration, 1)
             HStack(alignment: .bottom, spacing: 8) {
                 if !timeAbove {
                     timeLabel(fraction * player.duration, longest: TimeText.format(player.duration),
@@ -1310,20 +1309,19 @@ struct WaveformScrubber: View {
                     let width = max(geo.size.width, 1)
                     let playX = width * fraction
                     ZStack(alignment: .topLeading) {
-                        if timeAbove {
+                        if timeAbove, style != .waveform {
                             TimePill(text: TimeText.format(fraction * player.duration))
                                 .position(x: min(max(playX, TimePill.width / 2), width - TimePill.width / 2),
                                           y: TimePill.totalHeight / 2)
                         }
                         if style == .waveform {
-                            let room = Self.glowRoom
-                            Canvas { ctx, size in
-                                drawWave(ctx, size: size, inset: room, playX: playX, time: time,
-                                         animating: animating, from: from, to: to)
-                            }
-                            .frame(width: width + 2 * room, height: trackHeight + 2 * room)
-                            .offset(x: -room, y: pillArea - room)
-                            .allowsHitTesting(false)
+                            WaveformView(look: .init(from: from, to: to, seed: Self.seed(for: player.trackURI),
+                                                     glow: settings.playheadGlow,
+                                                     active: hovering || dragFraction != nil),
+                                         fraction: fraction, animating: animating,
+                                         following: animating && dragFraction == nil, pillArea: pillArea)
+                                .frame(width: width, height: pillArea + trackHeight)
+                                .allowsHitTesting(false)
                         } else {
                             ClassicBar(fraction: fraction, colour: model.colour,
                                        active: hovering || dragFraction != nil)
@@ -1368,62 +1366,6 @@ struct WaveformScrubber: View {
             .frame(height: height)
     }
 
-    /// Draws the waveform inside a canvas that has `inset` points of spare room
-    /// on every side for the glow.
-    private func drawWave(_ ctx: GraphicsContext, size: CGSize, inset: CGFloat, playX: CGFloat, time: Double,
-                          animating: Bool, from: NSColor, to: NSColor) {
-        let n = Self.lineCount
-        let trackWidth = size.width - 2 * inset
-        let trackHeight = size.height - 2 * inset
-        let step = (trackWidth - Self.lineWidth) / CGFloat(n - 1)
-        let seed = Self.seed(for: player.trackURI)
-        let playIndex = Int((playX / max(trackWidth, 1)) * CGFloat(n - 1))
-        let unplayed = GraphicsContext.Shading.color(.white.opacity(hovering || dragFraction != nil ? 0.25 : 0.15))
-
-        var lines: [(rect: CGRect, played: Bool, t: CGFloat, distance: Int)] = []
-        for i in 0..<n {
-            let x = inset + CGFloat(i) * step
-            let d = Double(i)
-            // A waveform-like envelope: a slow swell, mid-frequency detail and fine
-            // texture. Each song gets its own stable shape from its seed.
-            var level = 0.45 * abs(sin(d * 0.19 + seed))
-                + 0.35 * abs(sin(d * 1.31 + seed * 1.7))
-                + 0.25 * abs(sin(d * 2.73 + seed * 0.3))
-            let distance = abs(i - playIndex)
-            if distance <= 4 {
-                let near = 1 - Double(distance) / 5
-                level += 0.3 * near
-                if animating { level += 0.18 * near * sin(time * 6 + d * 0.9) }
-            }
-            let h = max(2.5, min(trackHeight, 2.5 + (trackHeight - 2.5) * CGFloat(min(level, 1))))
-            let rect = CGRect(x: x, y: inset + (trackHeight - h) / 2, width: Self.lineWidth, height: h)
-            let played = x - inset + Self.lineWidth / 2 <= playX
-            lines.append((rect, played, playIndex > 0 ? CGFloat(i) / CGFloat(playIndex) : 1, distance))
-        }
-
-        // Each line near the playhead gets its own soft glow, the same height as the
-        // line, so the glow rises and falls exactly as the line moves.
-        if settings.playheadGlow {
-            ctx.drawLayer { glow in
-                glow.addFilter(.blur(radius: 3.5))
-                for line in lines where line.distance <= 4 {
-                    let strength = (1 - Double(line.distance) / 5) * (line.played ? 0.85 : 0.35)
-                    glow.fill(Path(roundedRect: line.rect.insetBy(dx: -1.5, dy: -1.5), cornerRadius: 2.5),
-                              with: .color(Color(nsColor: to).opacity(strength)))
-                }
-            }
-        }
-        for line in lines {
-            let path = Path(roundedRect: line.rect, cornerRadius: Self.lineWidth / 2)
-            if line.played {
-                let colour = from.blended(withFraction: min(max(line.t, 0), 1), of: to) ?? to
-                ctx.fill(path, with: .color(Color(nsColor: colour)))
-            } else {
-                ctx.fill(path, with: unplayed)
-            }
-        }
-    }
-
     /// Deeper and lighter shades of the text colour for the played gradient.
     static func gradient(for colour: Color) -> (NSColor, NSColor) {
         let base = NSColor(colour).usingColorSpace(.sRGB) ?? .white
@@ -1440,6 +1382,27 @@ struct WaveformScrubber: View {
         var hash: UInt64 = 5381
         for byte in uri.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
         return Double(hash % 10_000) / 1_000
+    }
+}
+
+/// The moments the elapsed or the remaining time shows a new second.
+struct SongSeconds: TimelineSchedule {
+    let position: Double
+    let duration: Double
+    let paused: Bool
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        // Just past the change, so rounding never shows the old second again.
+        let elapsed = 1 - position.truncatingRemainder(dividingBy: 1) + 0.01
+        let remaining = max(duration - position, 0).truncatingRemainder(dividingBy: 1) + 0.01
+        let offsets = [min(elapsed, remaining), max(elapsed, remaining)]
+        var count = -1
+        return AnyIterator {
+            count += 1
+            if count == 0 { return start }
+            guard !paused else { return nil }
+            return start.addingTimeInterval(offsets[(count - 1) % 2] + Double((count - 1) / 2))
+        }
     }
 }
 
@@ -1582,7 +1545,10 @@ struct MarqueeText: View {
     }
 
     static func measure(_ text: String, size: CGFloat, weight: Font.Weight) -> CGFloat {
-        let nsWeight = nsWeight(weight)
+        measure(text, size: size, nsWeight: nsWeight(weight))
+    }
+
+    static func measure(_ text: String, size: CGFloat, nsWeight: NSFont.Weight) -> CGFloat {
         let key = "\(size)|\(nsWeight.rawValue)|\(text)" as NSString
         if let known = widths.object(forKey: key) { return CGFloat(known.doubleValue) }
         let font = NSFont.systemFont(ofSize: size, weight: nsWeight)
