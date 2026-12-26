@@ -97,11 +97,12 @@ struct DevicesPanel: View {
                 case .loaded(let devices) where devices.isEmpty:
                     status(spinner: false, "No devices. Open Spotify on another device first.")
                 case .loaded(let devices):
-                    ScrollView(.vertical, showsIndicators: false) {
+                    ScrollView(.vertical) {
                         VStack(spacing: 0) {
-                            ForEach(devices.sorted { $0.is_active && !$1.is_active }, id: \.name) { row($0) }
+                            ForEach(devices.sorted { $0.is_active && !$1.is_active }, id: \.rowID) { row($0) }
                         }
                     }
+                    .scrollIndicators(.hidden)
                 }
             }
         }

@@ -334,7 +334,7 @@ struct GeneralPane: View {
                     Toggle("Vivid album colours", isOn: $settings.vividAlbumColour)
                 }
             } footer: {
-                Footer("For the notch text, song indicator, progress and anything switched on.")
+                Footer("For the notch text, song indicator, progress and anything switched on. Very dark colours are lightened so they stay readable.")
             }
 
             Section {
@@ -479,7 +479,7 @@ struct SpotifyPane: View {
                 HStack {
                     Label(web.isConnected ? "Connected" : "Not connected",
                           systemImage: web.isConnected ? "checkmark.circle.fill" : "xmark.circle")
-                        .foregroundStyle(web.isConnected ? spotifyGreen : .secondary)
+                        .foregroundStyle(web.isConnected ? Color.goodNews : .secondary)
                     Spacer()
                     if web.isConnected {
                         Button("Disconnect") { web.disconnect() }

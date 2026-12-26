@@ -289,6 +289,9 @@ final class SpotifyWeb: ObservableObject {
         let is_active: Bool
         let is_restricted: Bool?
 
+        /// Tells rows apart: two devices can share a name, and some have no id.
+        var rowID: String { id ?? "\(type)|\(name)" }
+
         /// SF Symbol for Spotify's device type.
         var symbol: String {
             switch type.lowercased() {

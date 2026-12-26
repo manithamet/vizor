@@ -191,11 +191,11 @@ struct SetupView: View {
                 if draftIsValid {
                     Label(pickedUpFromClipboard ? "Found it in your clipboard" : "Looks right",
                           systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(spotifyGreen)
+                        .foregroundStyle(Color.goodNews)
                 } else {
                     Label("That doesn't look like a Client ID. It's the 32-character code under Basic Information, not the Client secret.",
                           systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -404,6 +404,7 @@ private struct StepHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             Text(subtitle)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -419,7 +420,7 @@ private struct StepDots: View {
         HStack(spacing: 6) {
             ForEach(0..<count, id: \.self) { i in
                 Capsule()
-                    .fill(i <= current ? spotifyGreen : Color.secondary.opacity(0.3))
+                    .fill(i <= current ? Color.goodNews : Color.secondary.opacity(0.3))
                     .frame(width: i == current ? 18 : 6, height: 6)
             }
         }
@@ -511,7 +512,7 @@ private struct IssueBox<Actions: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(issue.text, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Color.warning)
                 .fixedSize(horizontal: false, vertical: true)
             actions
         }

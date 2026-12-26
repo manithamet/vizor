@@ -61,6 +61,12 @@ System font only. Use these sizes and nothing in between:
 
 - Readable text needs a contrast of at least 4.5:1: white 50% or brighter. Large
   bold text (18 pt, or 14 pt bold) needs 3:1: white 35% or brighter.
+- Any colour used on black, picked or from a cover, is lightened until it reaches
+  4.5:1. Every shade of white is brighter with Increase Contrast on.
+- Coloured text in windows uses `Color.goodNews` and `Color.warning`, which have a
+  light and a dark version.
+- VoiceOver gets the words of anything drawn as a picture (the scrolling text), and
+  can open, use and close the player without the pointer.
 - Colour is never the only sign that something is on. Pair it with a filled
   symbol, a dot or a label. (HIG)
 

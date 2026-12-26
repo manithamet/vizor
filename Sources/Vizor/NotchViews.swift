@@ -120,7 +120,14 @@ final class NotchModel: ObservableObject {
     // MARK: Peek (the hidden notch reaching out to offer play)
 
     enum PeekSide { case left, right }
-    enum PeekKind { case resume, launch }
+    enum PeekKind {
+        case resume, launch
+
+        /// What VoiceOver says for it.
+        func label(title: String) -> String {
+            self == .resume ? "Resume \(title)" : "Open Spotify and play"
+        }
+    }
 
     /// Which side the play bump is peeking out on; nil when it isn't.
     @Published var peekSide: PeekSide?
@@ -150,7 +157,9 @@ final class NotchModel: ObservableObject {
         switch settings.textColour {
         case .album: return settings.vividAlbumColour ? player.accent : player.accentPlain
         case .white: return .white
-        case .custom: return settings.customColour
+        case .custom:
+            // Dark picks are lightened just enough to read on black.
+            return Color(nsColor: SpotifyPlayer.readable(NSColor(settings.customColour)))
         }
     }
     /// Title and artist in the open player.
@@ -190,6 +199,7 @@ struct NotchShape: Shape {
     }
 }
 
+/// For large decorative icons; text uses `Color.goodNews`.
 let spotifyGreen = Color(red: 0.11, green: 0.73, blue: 0.33)
 
 // MARK: - Root
@@ -238,7 +248,12 @@ struct NotchRootView: View {
                             PeekView(side: model.peekSide ?? .right)
                                 .transition(.opacity)
                         case .resting:
+                            // Nothing to see, but VoiceOver can still start the music.
                             Color.clear
+                                .accessibilityElement()
+                                .accessibilityLabel(model.peekKind.label(title: player.title))
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { NotchWindowController.shared.peekActivated(model.peekKind) }
                         }
                     }
                     .padding(.horizontal, topRadius)
@@ -367,7 +382,9 @@ struct ClosedView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Now playing: \(player.title) by \(player.artist)")
         .accessibilityValue(lyricLine ?? "")
-        .accessibilityHint("Point at the notch to open the player")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens the player")
+        .accessibilityAction { NotchWindowController.shared.openForAccessibility() }
     }
 
     /// Artist on the chosen side and the title on the other; with the artist
@@ -417,7 +434,7 @@ struct PeekView: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            .accessibilityLabel(kind == .resume ? "Resume \(player.title)" : "Open Spotify and play")
+            .accessibilityLabel(kind.label(title: player.title))
             if side == .left { camera }
         }
         .frame(height: model.notchHeight)
@@ -501,6 +518,9 @@ struct OpenPlayerView: View {
         .padding(.bottom, Self.bottomInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) { topStrip }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Vizor player")
+        .accessibilityAction(.escape) { NotchWindowController.shared.dismiss() }
         // Fetch lyrics only while the lyrics view is open, once per song.
         .task(id: model.showingLyrics ? "\(player.trackURI)|\(player.title)" : "") {
             guard model.showingLyrics else { return }
@@ -527,6 +547,7 @@ struct OpenPlayerView: View {
                             color: model.artistColour, width: compactTextWidth)
             }
             .frame(width: compactTextWidth, alignment: .leading)
+            .modifier(SongLabel(title: player.title, artist: player.artist))
             .padding(.leading, Self.rowSpacing)
             Spacer(minLength: Self.rowSpacing)
             LikeButton(edgeWidth: Self.likeWidth)
@@ -547,6 +568,7 @@ struct OpenPlayerView: View {
                                 color: model.artistColour, width: textWidth)
                 }
                 .frame(width: textWidth, alignment: .leading)
+                .modifier(SongLabel(title: player.title, artist: player.artist))
                 .padding(.leading, Self.rowSpacing)
                 Spacer(minLength: Self.rowSpacing)
                 LikeButton(edgeWidth: Self.likeWidth)
@@ -618,6 +640,22 @@ struct OpenPlayerView: View {
     /// Width of one top corner, from the icon's box to just short of the camera housing.
     private var cornerRoom: CGFloat {
         (model.openWidth - model.notchWidth) / 2 - Self.inset + ControlButton.glyphPad - 10
+    }
+}
+
+/// The scrolling title and artist are pictures of text, so VoiceOver gets the
+/// words from here. The player closes from here too, for anyone not using a pointer.
+private struct SongLabel: ViewModifier {
+    let title: String
+    let artist: String
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(artist.isEmpty ? title : "\(title) by \(artist)")
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityAction(named: "Close player") { NotchWindowController.shared.dismiss() }
+            .accessibilitySortPriority(1)
     }
 }
 
@@ -842,13 +880,21 @@ struct TransportControls: View {
             ControlButton(symbol: player.repeatMode == .track ? "repeat.1" : "repeat", size: 14,
                           tint: player.repeatMode == .off ? .secondaryOnBlack : model.colour,
                           dot: player.repeatMode != .off,
-                          label: repeatLabel, alignment: .trailing) {
+                          label: repeatLabel, state: repeatState, alignment: .trailing) {
                 player.cycleRepeat()
             }
             .contentTransition(.symbolEffect(.replace))
         }
         // Outer icons sit exactly on the inset, in line with the progress bar.
         .padding(.horizontal, -ControlButton.glyphPad)
+    }
+
+    private var repeatState: String {
+        switch player.repeatMode {
+        case .off: return "Repeat is off"
+        case .context: return "Repeating all"
+        case .track: return "Repeating this song"
+        }
     }
 
     private var repeatLabel: String {
@@ -1016,6 +1062,8 @@ struct ControlButton: View {
     /// A dot underneath: on, without relying on colour alone.
     var dot = false
     var label: String
+    /// The current state, for VoiceOver, when the label only says what a click does.
+    var state = ""
     var box = CGSize(width: 36, height: 32)
     /// Where the icon sits in its box; edge buttons align to the inset.
     var alignment: Alignment = .center
@@ -1043,6 +1091,7 @@ struct ControlButton: View {
         .buttonStyle(PressableButtonStyle())
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityValue(state)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
     }
@@ -1101,6 +1150,8 @@ struct LyricsPanel: View {
     /// 26 pt at the default 18 pt text.
     static var lineHeight: CGFloat { VizorSettings.shared.lyricsText + 8 }
     static let visibleLines = 4
+    /// Every line but the one being sung.
+    static let otherLineScale: CGFloat = 0.86
     static var fullHeight: CGFloat { lineHeight * CGFloat(visibleLines) }
     static let messageHeight: CGFloat = 28
 
@@ -1153,26 +1204,30 @@ struct LyricsPanel: View {
                 let text = lines[i].text.isEmpty ? "♪" : lines[i].text
                 Text(text)
                     .font(.system(size: settings.lyricsText, weight: .bold))
-                    .foregroundStyle(.white.opacity(isCurrent ? 1 : (current.map { i < $0 } ?? false) ? 0.35 : 0.5))
+                    .foregroundStyle(isCurrent ? .white : (current.map { i < $0 } ?? false)
+                                     ? .sungLyric(size: settings.lyricsText * Self.otherLineScale) : .nextLyric)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .truncationMode(.tail)
-                    .scaleEffect(isCurrent ? 1 : 0.86, anchor: .leading)
+                    .scaleEffect(isCurrent ? 1 : Self.otherLineScale, anchor: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: Self.lineHeight)
                     .contentShape(Rectangle())
                     .onTapGesture { player.seek(to: lines[i].time) }
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                    .accessibilityAddTraits(isCurrent ? [.isSelected] : [])
+                    .accessibilityLabel(lines[i].text.isEmpty ? "Instrumental" : lines[i].text)
+                    .accessibilityHint("Jumps to this line")
+                    .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { player.seek(to: lines[i].time) }
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.85), value: current)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Lyrics")
     }
 
     private func plain(_ lines: [String]) -> some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("These lyrics aren't time-synced")
                     .font(.system(size: TextSize.small, weight: .medium))
@@ -1185,6 +1240,7 @@ struct LyricsPanel: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollIndicators(.hidden)
     }
 
     private func status(spinner: Bool, _ text: String) -> some View {

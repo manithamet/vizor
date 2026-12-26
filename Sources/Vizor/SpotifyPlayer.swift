@@ -428,7 +428,19 @@ final class SpotifyPlayer: ObservableObject {
             let add: CGFloat = brightness <= 0.05 ? 0.6 : 0
             r = min(1, r * scale + add); g = min(1, g * scale + add); b = min(1, b * scale + add)
         }
-        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        return readable(NSColor(srgbRed: r, green: g, blue: b, alpha: 1))
+    }
+
+    /// The same colour, mixed with only as much white as it needs to reach a
+    /// contrast of 4.5:1 on black.
+    static func readable(_ colour: NSColor) -> NSColor {
+        let base = colour.usingColorSpace(.sRGB) ?? .white
+        for step in 0...20 {
+            guard let mixed = base.blended(withFraction: CGFloat(step) / 20, of: .white)?.usingColorSpace(.sRGB)
+            else { break }
+            if (luminance(mixed) + 0.05) / 0.05 >= 4.5 { return mixed }
+        }
+        return .white
     }
 
     /// Makes a cover's average colour read clearly on black: bright, and properly

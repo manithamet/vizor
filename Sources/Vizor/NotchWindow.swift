@@ -33,6 +33,9 @@ final class NotchWindowController {
     /// Set by `dismiss()`: the pointer is still over the notch, so don't reopen
     /// until it has moved off.
     private var suppressReopen = false
+    /// Opened by VoiceOver rather than the pointer: stays open wherever the
+    /// pointer is, until it's closed or the pointer comes over it.
+    private var heldOpen = false
     /// Slides the peek bump back in after the pointer leaves.
     private var peekHideWork: DispatchWorkItem?
     private var cancellables = Set<AnyCancellable>()
@@ -60,6 +63,11 @@ final class NotchWindowController {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.layout() } }
+
+        // Shades of white follow Increase Contrast (see Theme.swift).
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.model.objectWillChange.send() } }
 
         // Settings that change the notch's size need a new window frame.
         let settings = VizorSettings.shared
@@ -152,7 +160,10 @@ final class NotchWindowController {
             let inside = activeRect(open: true).insetBy(dx: -8, dy: -8).contains(p)
             panel.ignoresMouseEvents = !inside
             if inside {
+                heldOpen = false
                 closeWork?.cancel(); closeWork = nil
+            } else if heldOpen {
+                return
             } else if closeWork == nil {
                 let work = DispatchWorkItem { [weak self] in self?.setOpen(false) }
                 closeWork = work
@@ -257,8 +268,19 @@ final class NotchWindowController {
         setOpen(false)
     }
 
+    /// Opens the player for VoiceOver, which has no pointer to rest on the notch.
+    func openForAccessibility() {
+        guard model.showsClosedNotch else { return }
+        openWork?.cancel(); openWork = nil
+        suppressReopen = false
+        setOpen(true)
+        heldOpen = true
+        AccessibilityNotification.LayoutChanged().post()
+    }
+
     private func setOpen(_ open: Bool) {
         closeWork = nil
+        if !open { heldOpen = false }
         guard model.isOpen != open else { return }
         if open {
             peekHideWork?.cancel(); peekHideWork = nil

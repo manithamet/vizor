@@ -8,7 +8,7 @@ A lean Spotify player that lives in your MacBook's notch.
 - **Devices:** tap the speakers button beside the gear to see your phones, speakers and TVs, and tap one to move the music there (Spotify Connect; needs the Spotify connection).
 - **Lyrics:** tap the lyrics button beside the gear and the art row turns into four large lines that follow the song (click a line to jump to it). Lyrics come from [LRCLIB](https://lrclib.net), a free community database; only the song's title, artist, album and length are sent, and only while lyrics are open (or, with the lyric line in the notch turned on, once per song). The button can be hidden in Settings.
 - **Hidden notch:** when the notch is tucked behind the camera (paused with "Hide when paused" on, or no music), point at the camera and a small ▶ peeks out on that side. Click it to resume; it never grows into the full player on its own. With Spotify closed or nothing loaded it shows ▶? instead; click it to open Spotify in the background and play.
-- **Design:** follows Apple's Human Interface Guidelines: the notch stays black like the hardware, motion uses springs and SF Symbols effects, Reduce Motion is respected, and every control has a VoiceOver label.
+- **Design:** follows Apple's Human Interface Guidelines: the notch stays black like the hardware, motion uses springs and SF Symbols effects, Reduce Motion is respected, Increase Contrast is supported, and the whole player works with VoiceOver.
 - Spotify only. Nothing else: no calendar, shelf, HUDs or other music apps.
 
 ## Build and install
