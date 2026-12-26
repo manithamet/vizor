@@ -72,6 +72,8 @@ enum Render {
             model.peekSide = .right
         }
 
+        closed("closed-text-smallest") { settings.notchTextSize = TextSize.notchRange.lowerBound }
+        closed("closed-text-largest") { settings.notchTextSize = TextSize.notchRange.upperBound }
         closed("closed-uneven") { song(title: "Tide", artist: "The Paper Lantern Society") }
         closed("closed-no-shrink") { settings.shrinkToFit = false; song(title: "Tide", artist: "Oona") }
 
@@ -87,6 +89,19 @@ enum Render {
         open("open-devices-disconnected") {
             SpotifyWeb.shared.setSample(connected: false)
             model.panel = .devices
+        }
+        for (name, title, lyric) in [("smallest", TextSize.titleRange.lowerBound, TextSize.lyricsRange.lowerBound),
+                                     ("largest", TextSize.titleRange.upperBound, TextSize.lyricsRange.upperBound)] {
+            open("open-title-\(name)") {
+                settings.titleTextSize = title
+                song(title: "Every Window on the Harbour Road Is Lit", artist: "The Paper Lantern Society")
+            }
+            open("open-lyrics-\(name)") {
+                settings.titleTextSize = title
+                settings.lyricsTextSize = lyric
+                model.panel = .lyrics
+                LyricsStore.shared.setSample(.loaded(.synced(lyrics)))
+            }
         }
         open("open-lyrics") {
             model.panel = .lyrics
@@ -118,6 +133,9 @@ enum Render {
         SpotifyWeb.shared.setSample(connected: true)
         settings.marqueeWidth = 90
         settings.shrinkToFit = true
+        settings.notchTextSize = TextSize.notchDefault
+        settings.titleTextSize = TextSize.titleDefault
+        settings.lyricsTextSize = TextSize.lyricsDefault
         settings.titleStyle = .white
         settings.showArtist = true
         settings.textColour = .album

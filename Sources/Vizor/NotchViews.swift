@@ -96,11 +96,11 @@ final class NotchModel: ObservableObject {
         let rightRoom = maxWingWidth - wingMargins - rightExtra
         // Lyric lines change every few seconds; the notch shouldn't resize with them.
         guard settings.shrinkToFit, !settings.lyricLineInNotch else { return (leftRoom, rightRoom) }
-        let title = MarqueeText.measure(player.title, size: TextSize.small, weight: .semibold)
+        let title = MarqueeText.measure(player.title, size: settings.notchText, weight: .semibold)
         guard settings.showArtist else {
             return title > leftRoom ? (leftRoom, rightRoom) : (title, 0)
         }
-        let artist = MarqueeText.measure(player.artist, size: TextSize.small, weight: .medium)
+        let artist = MarqueeText.measure(player.artist, size: settings.notchText, weight: .medium)
         return settings.artistSide == .left ? (min(artist, leftRoom), min(title, rightRoom))
                                             : (min(title, leftRoom), min(artist, rightRoom))
     }
@@ -377,13 +377,13 @@ struct ClosedView: View {
         let width = wing == .left ? widths.left : widths.right
         if !settings.showArtist {
             SplitTickerSegment(side: wing == .left ? .left : .right, text: titleText,
-                               size: TextSize.small, weight: .semibold, color: model.colour,
+                               size: settings.notchText, weight: .semibold, color: model.colour,
                                segmentWidth: width, leftWidth: widths.left, start: tickerStart)
         } else if (wing == .left) == (settings.artistSide == .left) {
-            MarqueeText(text: player.artist, size: TextSize.small, weight: .medium, color: model.colour,
+            MarqueeText(text: player.artist, size: settings.notchText, weight: .medium, color: model.colour,
                         width: width)
         } else {
-            MarqueeText(text: titleText, size: TextSize.small, weight: .semibold, color: model.colour,
+            MarqueeText(text: titleText, size: settings.notchText, weight: .semibold, color: model.colour,
                         width: width)
                 .id(lyricLine == nil ? "title" : "lyric")
                 .transition(.opacity)
@@ -521,9 +521,9 @@ struct OpenPlayerView: View {
             ArtworkView(size: Self.compactArt, radius: 8)
                 .matchedGeometryEffect(id: "artwork", in: hero)
             VStack(alignment: .leading, spacing: 1) {
-                MarqueeText(text: player.title, size: TextSize.body, weight: .semibold,
+                MarqueeText(text: player.title, size: settings.headerTitleText, weight: .semibold,
                             color: model.titleColour, width: compactTextWidth)
-                MarqueeText(text: player.artist, size: TextSize.small, weight: .medium,
+                MarqueeText(text: player.artist, size: settings.headerArtistText, weight: .medium,
                             color: model.artistColour, width: compactTextWidth)
             }
             .frame(width: compactTextWidth, alignment: .leading)
@@ -541,9 +541,9 @@ struct OpenPlayerView: View {
                 ArtworkView(size: Self.artSize, radius: 10)
                     .matchedGeometryEffect(id: "artwork", in: hero)
                 VStack(alignment: .leading, spacing: 2) {
-                    MarqueeText(text: player.title, size: TextSize.title, weight: .semibold,
+                    MarqueeText(text: player.title, size: settings.titleText, weight: .semibold,
                                 color: model.titleColour, width: textWidth)
-                    MarqueeText(text: player.artist, size: TextSize.body, weight: .regular,
+                    MarqueeText(text: player.artist, size: settings.artistText, weight: .regular,
                                 color: model.artistColour, width: textWidth)
                 }
                 .frame(width: textWidth, alignment: .leading)
@@ -1094,10 +1094,12 @@ enum TimeText {
 /// to it. Lyrics without timing are shown as a plain list you can scroll.
 struct LyricsPanel: View {
     @ObservedObject var store = LyricsStore.shared
+    @ObservedObject var settings = VizorSettings.shared
     @ObservedObject var player = SpotifyPlayer.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let lineHeight: CGFloat = 26
+    /// 26 pt at the default 18 pt text.
+    static var lineHeight: CGFloat { VizorSettings.shared.lyricsText + 8 }
     static let visibleLines = 4
     static var fullHeight: CGFloat { lineHeight * CGFloat(visibleLines) }
     static let messageHeight: CGFloat = 28
@@ -1150,7 +1152,7 @@ struct LyricsPanel: View {
                 let isCurrent = i == current
                 let text = lines[i].text.isEmpty ? "♪" : lines[i].text
                 Text(text)
-                    .font(.system(size: TextSize.lyric, weight: .bold))
+                    .font(.system(size: settings.lyricsText, weight: .bold))
                     .foregroundStyle(.white.opacity(isCurrent ? 1 : (current.map { i < $0 } ?? false) ? 0.35 : 0.5))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -1177,7 +1179,7 @@ struct LyricsPanel: View {
                     .foregroundStyle(Color.secondaryOnBlack)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     Text(line.isEmpty ? " " : line)
-                        .font(.system(size: TextSize.body, weight: .semibold))
+                        .font(.system(size: settings.plainLyricsText, weight: .semibold))
                         .foregroundStyle(.white)
                 }
             }

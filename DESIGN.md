@@ -42,7 +42,8 @@ System font only. Use these sizes and nothing in between:
 | Closed notch, and the artist under a 13 pt title | 11 | Semibold title, Medium artist |
 | Times and small notes | 10 | Medium, monospaced digits |
 
-- Sizes the user can change in Settings scale from these defaults.
+- The notch, title and lyrics sizes can be changed in Settings; these are the
+  defaults, and related text and row heights scale with them.
 - Emphasise with weight, colour or scale. Two neighbouring sizes 1–2 pt apart
   look like a mistake.
 - Windows use text styles (`.body`, `.caption`, `.title2`), never point sizes.

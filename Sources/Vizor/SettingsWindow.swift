@@ -116,6 +116,10 @@ final class VizorSettings: ObservableObject {
     /// The closed notch is only as wide as the song needs, up to the text width.
     @Published var shrinkToFit: Bool { didSet { defaults.set(shrinkToFit, forKey: "shrinkToFit") } }
     @Published var titleStyle: TitleStyle { didSet { defaults.set(titleStyle.rawValue, forKey: "titleStyle") } }
+    @Published var notchTextSize: Double { didSet { defaults.set(notchTextSize, forKey: "notchTextSize") } }
+    /// Title in the open player; the artist scales with it.
+    @Published var titleTextSize: Double { didSet { defaults.set(titleTextSize, forKey: "titleTextSize") } }
+    @Published var lyricsTextSize: Double { didSet { defaults.set(lyricsTextSize, forKey: "lyricsTextSize") } }
     /// The closed notch shows the line being sung in place of the song title.
     @Published var lyricLineInNotch: Bool { didSet { defaults.set(lyricLineInNotch, forKey: "lyricLineInNotch") } }
 
@@ -130,6 +134,8 @@ final class VizorSettings: ObservableObject {
             "playheadGlow": true, "timeAbovePlayhead": true, "vividAlbumColour": true,
             "showLyricsButton": true, "showDevicesButton": true, "lyricLineInNotch": false,
             "shrinkToFit": true, "titleStyle": TitleStyle.white.rawValue,
+            "notchTextSize": TextSize.notchDefault, "titleTextSize": TextSize.titleDefault,
+            "lyricsTextSize": TextSize.lyricsDefault,
         ])
         // Earlier versions had a two-way "Album colour / White" setting.
         if defaults.object(forKey: "textColour") == nil {
@@ -175,6 +181,12 @@ final class VizorSettings: ObservableObject {
         showDevicesButton = defaults.bool(forKey: "showDevicesButton")
         shrinkToFit = defaults.bool(forKey: "shrinkToFit")
         titleStyle = TitleStyle(rawValue: defaults.string(forKey: "titleStyle") ?? "") ?? .white
+        func size(_ key: String, _ range: ClosedRange<Double>) -> Double {
+            min(max(UserDefaults.standard.double(forKey: key).rounded(), range.lowerBound), range.upperBound)
+        }
+        notchTextSize = size("notchTextSize", TextSize.notchRange)
+        titleTextSize = size("titleTextSize", TextSize.titleRange)
+        lyricsTextSize = size("lyricsTextSize", TextSize.lyricsRange)
         lyricLineInNotch = defaults.bool(forKey: "lyricLineInNotch")
     }
 
@@ -259,6 +271,25 @@ private struct Footer: View {
     }
 }
 
+/// A slider with its value in points beside it.
+private struct PointSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var step = 1.0
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: $value, in: range, step: step) { Text(title) }
+                    .labelsHidden()
+                    .accessibilityValue("\(Int(value)) points")
+                Text("\(Int(value)) pt").monospacedDigit().frame(width: 48, alignment: .trailing)
+            }
+        }
+    }
+}
+
 struct GeneralPane: View {
     @ObservedObject var settings = VizorSettings.shared
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
@@ -331,12 +362,8 @@ struct NotchPane: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Text width") {
-                    HStack {
-                        Slider(value: $settings.marqueeWidth, in: 60...160, step: 10)
-                        Text("\(Int(settings.marqueeWidth)) pt").monospacedDigit().frame(width: 48, alignment: .trailing)
-                    }
-                }
+                PointSlider(title: "Text size", value: $settings.notchTextSize, range: TextSize.notchRange)
+                PointSlider(title: "Text width", value: $settings.marqueeWidth, range: 60...160, step: 10)
                 Toggle("Shrink to fit short titles", isOn: $settings.shrinkToFit)
                     .disabled(settings.lyricLineInNotch)
                 Picker("Scroll speed", selection: $settings.scrollSpeed) {
@@ -386,6 +413,7 @@ struct PlayerPane: View {
     var body: some View {
         Form {
             Section {
+                PointSlider(title: "Title size", value: $settings.titleTextSize, range: TextSize.titleRange)
                 Picker("Title and artist", selection: $settings.titleStyle) {
                     ForEach(VizorSettings.TitleStyle.allCases) { Text($0.label).tag($0) }
                 }
@@ -425,6 +453,12 @@ struct LyricsPane: View {
 
     var body: some View {
         Form {
+            Section {
+                PointSlider(title: "Text size", value: $settings.lyricsTextSize, range: TextSize.lyricsRange)
+            } footer: {
+                Footer("The player grows to fit larger lyrics.")
+            }
+
             Section {
                 Toggle("Lyrics button in the player", isOn: $settings.showLyricsButton)
                 Toggle("Current line in the notch, instead of the title", isOn: $settings.lyricLineInNotch)

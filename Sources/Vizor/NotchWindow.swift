@@ -69,6 +69,7 @@ final class NotchWindowController {
             settings.$notchIndicator.map { _ in () }.eraseToAnyPublisher(),
             // The open player's height depends on these.
             settings.$progressStyle.map { _ in () }.eraseToAnyPublisher(),
+            settings.$lyricsTextSize.map { _ in () }.eraseToAnyPublisher(),
             settings.$timeAbovePlayhead.map { _ in () }.eraseToAnyPublisher(),
         ])
         .receive(on: RunLoop.main)
