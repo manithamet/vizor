@@ -178,7 +178,7 @@ struct ProgressRingIndicator: View {
 }
 
 enum DiscoBall {
-    /// The room the ball reflects (Settings → Appearance → Ball style).
+    /// The room the ball reflects (Settings → Notch → Ball style).
     enum Style: String, CaseIterable, Identifiable {
         /// A bright studio washed mostly in the album colour, with white
         /// sparkles and a few other colours here and there.

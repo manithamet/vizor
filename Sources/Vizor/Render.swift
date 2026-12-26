@@ -72,6 +72,9 @@ enum Render {
             model.peekSide = .right
         }
 
+        closed("closed-uneven") { song(title: "Tide", artist: "The Paper Lantern Society") }
+        closed("closed-no-shrink") { settings.shrinkToFit = false; song(title: "Tide", artist: "Oona") }
+
         // Open
         open("open-default") {}
         open("open-bar") { settings.progressStyle = .bar; settings.timeAbovePlayhead = false }
@@ -80,6 +83,11 @@ enum Render {
                  playing: false, liked: false)
         }
         open("open-no-artwork") { song(hasArt: false) }
+        open("open-coloured") { settings.titleStyle = .coloured }
+        open("open-devices-disconnected") {
+            SpotifyWeb.shared.setSample(connected: false)
+            model.panel = .devices
+        }
         open("open-lyrics") {
             model.panel = .lyrics
             LyricsStore.shared.setSample(.loaded(.synced(lyrics)))
@@ -96,7 +104,9 @@ enum Render {
         // Windows
         reset()
         window("settings-general", GeneralPane(), width: SettingsWindowController.paneWidth)
-        window("settings-appearance", AppearancePane(), width: SettingsWindowController.paneWidth)
+        window("settings-notch", NotchPane(), width: SettingsWindowController.paneWidth)
+        window("settings-player", PlayerPane(), width: SettingsWindowController.paneWidth)
+        window("settings-lyrics", LyricsPane(), width: SettingsWindowController.paneWidth)
         window("settings-spotify", SpotifyPane(), width: SettingsWindowController.paneWidth)
         SpotifyWeb.shared.setSample(connected: false)
         window("setup-welcome", SetupView(), width: SetupView.size.width)
@@ -105,7 +115,10 @@ enum Render {
 
     /// Default settings and the default song.
     private static func reset() {
+        SpotifyWeb.shared.setSample(connected: true)
         settings.marqueeWidth = 90
+        settings.shrinkToFit = true
+        settings.titleStyle = .white
         settings.showArtist = true
         settings.textColour = .album
         settings.notchIndicator = .discoBall

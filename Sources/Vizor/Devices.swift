@@ -50,28 +50,37 @@ final class DeviceStore: ObservableObject {
 }
 
 /// The device list, shown in the open player in place of the artwork row.
-/// Same height as the lyrics view, so switching between them doesn't jump.
+/// As tall as its rows, up to four; more than that scroll.
 struct DevicesPanel: View {
     @ObservedObject var store = DeviceStore.shared
     @ObservedObject var web = SpotifyWeb.shared
     @ObservedObject var model = NotchModel.shared
 
-    static let rowHeight: CGFloat = 26
+    static let rowHeight: CGFloat = 28
+    static let visibleRows = 4
+    static var fullHeight: CGFloat { rowHeight * CGFloat(visibleRows) }
+
+    static func height(for state: DeviceStore.State, connected: Bool) -> CGFloat {
+        guard connected else { return 2 * rowHeight }
+        if case .loaded(let devices) = state {
+            return rowHeight * CGFloat(min(max(devices.count, 1), visibleRows))
+        }
+        return rowHeight
+    }
 
     var body: some View {
         Group {
             if !web.isConnected {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Connect Spotify to play on your phone, speakers or TV.")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                VStack(alignment: .leading, spacing: 0) {
+                    status(spinner: false, "Connect Spotify to play on your phone, speakers or TV.")
                     Button("Connect Spotify…") {
                         NotchWindowController.shared.dismiss()
                         SetupWindowController.shared.show()
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: TextSize.body, weight: .semibold))
                     .foregroundStyle(model.colour)
+                    .frame(height: Self.rowHeight)
                 }
             } else {
                 switch store.state {
@@ -82,8 +91,8 @@ struct DevicesPanel: View {
                         status(spinner: false, "Couldn't reach Spotify")
                         Button("Try again") { store.load() }
                             .buttonStyle(.plain)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.8))
+                            .font(.system(size: TextSize.body, weight: .semibold))
+                            .foregroundStyle(.white)
                     }
                 case .loaded(let devices) where devices.isEmpty:
                     status(spinner: false, "No devices. Open Spotify on another device first.")
@@ -97,7 +106,7 @@ struct DevicesPanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: LyricsPanel.height, alignment: .topLeading)
+        .frame(height: Self.height(for: store.state, connected: web.isConnected), alignment: .topLeading)
         .onAppear { store.load() }
     }
 
@@ -105,12 +114,12 @@ struct DevicesPanel: View {
         let switching = store.switchingTo != nil && store.switchingTo == device.id
         let usable = device.id != nil && device.is_restricted != true
         return Button { store.transfer(to: device) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: device.symbol)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14, weight: .medium))
                     .frame(width: 20)
                 Text(device.name)
-                    .font(.system(size: 14, weight: device.is_active ? .bold : .semibold))
+                    .font(.system(size: TextSize.body, weight: device.is_active ? .semibold : .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
@@ -118,11 +127,11 @@ struct DevicesPanel: View {
                     ProgressView().controlSize(.small)
                 } else if device.is_active {
                     Image(systemName: "speaker.wave.2.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .symbolEffect(.variableColor.iterative, options: .repeating)
                 }
             }
-            .foregroundStyle(device.is_active ? model.colour : .white.opacity(usable ? 0.8 : 0.35))
+            .foregroundStyle(device.is_active ? model.colour : (usable ? .white : .disabledOnBlack))
             .frame(height: Self.rowHeight)
             .contentShape(Rectangle())
         }
@@ -135,11 +144,11 @@ struct DevicesPanel: View {
         HStack(spacing: 8) {
             if spinner { ProgressView().controlSize(.small) }
             Text(text)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.45))
-                .fixedSize(horizontal: false, vertical: true)
+                .font(.system(size: TextSize.body))
+                .foregroundStyle(Color.secondaryOnBlack)
+                .lineLimit(1)
         }
-        .frame(minHeight: Self.rowHeight)
+        .frame(height: Self.rowHeight)
     }
 }
 

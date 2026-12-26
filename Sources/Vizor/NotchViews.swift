@@ -32,14 +32,32 @@ final class NotchModel: ObservableObject {
     /// False on displays without a camera housing to hide behind.
     @Published var hasHardwareNotch = true
 
-    static let openWidth: CGFloat = 460
-    /// Everything in the open player except the progress section:
-    /// 14 top + 64 art row + 10 + 48 controls + 20 bottom.
-    static let openFixedHeight: CGFloat = 156
-    var openContentHeight: CGFloat {
-        Self.openFixedHeight
+    static let minOpenWidth: CGFloat = 420
+    /// The open player is never narrower than the closed notch can get, and keeps
+    /// one width from song to song.
+    var openWidth: CGFloat {
+        max(Self.minOpenWidth, closedWidth(wing: maxWingWidth) - 2 * Self.openTopRadius)
+    }
+    private var openFixedHeight: CGFloat {
+        OpenPlayerView.fixedHeight
             + WaveformScrubber.sectionHeight(style: settings.progressStyle, timeAbove: settings.timeAbovePlayhead)
-            + (panel != .none ? OpenPlayerView.lyricsExtraHeight : 0)
+    }
+    var openContentHeight: CGFloat { openFixedHeight + OpenPlayerView.panelExtraHeight(panelHeight) }
+    /// Lyrics and devices take only the height they need, so "No lyrics" doesn't
+    /// hold open an empty panel.
+    private var panelHeight: CGFloat? {
+        switch panel {
+        case .none: return nil
+        case .lyrics: return LyricsPanel.height(for: LyricsStore.shared.state)
+        case .devices:
+            return DevicesPanel.height(for: DeviceStore.shared.state, connected: SpotifyWeb.shared.isConnected)
+        }
+    }
+    /// Room for the player at its tallest, so the window never resizes mid-animation.
+    var maxOpenSize: CGSize {
+        CGSize(width: openSize.width,
+               height: notchHeight + openFixedHeight
+                   + OpenPlayerView.panelExtraHeight(max(LyricsPanel.fullHeight, DevicesPanel.fullHeight)))
     }
     /// Inward curve where the shape meets the top of the screen.
     static let closedTopRadius: CGFloat = 6
@@ -60,23 +78,41 @@ final class NotchModel: ObservableObject {
         case .off: return 0
         }
     }
-    /// What the album art and the indicator take from their wing, with the 8 pt gap to the text.
-    private var leftExtra: CGFloat { settings.showAlbumArt ? artSize + 8 : 0 }
-    private var rightExtra: CGFloat { indicatorSize > 0 ? indicatorSize + 8 : 0 }
-    var leftWingWidth: CGFloat { leftExtra + marqueeWidth + 16 }
-    var rightWingWidth: CGFloat { rightExtra + marqueeWidth + 16 }
-    /// Both wings get the wider width so the notch stays centred.
-    var wingWidth: CGFloat { max(leftWingWidth, rightWingWidth) }
-    /// Text fills whatever its wing has left, so a wing without art or an
-    /// indicator shows more text instead of an empty gap.
-    var leftTextWidth: CGFloat { wingWidth - 16 - leftExtra }
-    var rightTextWidth: CGFloat { wingWidth - 16 - rightExtra }
-    var closedSize: CGSize {
-        CGSize(width: notchWidth + 2 * wingWidth + 2 * Self.closedTopRadius, height: notchHeight)
+    /// Margin at each outer edge: the same as above and below the album art, so
+    /// its corners follow the notch's.
+    var edgeMargin: CGFloat { (notchHeight - artSize) / 2 }
+    static let gap: CGFloat = 8
+    /// What the album art and the indicator take from their wing, with the gap to the text.
+    private var leftExtra: CGFloat { settings.showAlbumArt ? artSize + Self.gap : 0 }
+    private var rightExtra: CGFloat { indicatorSize > 0 ? indicatorSize + Self.gap : 0 }
+    private var wingMargins: CGFloat { edgeMargin + Self.gap }
+    /// How wide each wing is when the text needs all the space allowed in Settings.
+    private var maxWingWidth: CGFloat { marqueeWidth + max(leftExtra, rightExtra) + wingMargins }
+
+    /// The width each side gives its text. Text can fill whatever its wing has
+    /// left; with "Shrink to fit short titles" it takes only what it needs.
+    var textWidths: (left: CGFloat, right: CGFloat) {
+        let leftRoom = maxWingWidth - wingMargins - leftExtra
+        let rightRoom = maxWingWidth - wingMargins - rightExtra
+        // Lyric lines change every few seconds; the notch shouldn't resize with them.
+        guard settings.shrinkToFit, !settings.lyricLineInNotch else { return (leftRoom, rightRoom) }
+        let title = MarqueeText.measure(player.title, size: TextSize.small, weight: .semibold)
+        guard settings.showArtist else {
+            return title > leftRoom ? (leftRoom, rightRoom) : (title, 0)
+        }
+        let artist = MarqueeText.measure(player.artist, size: TextSize.small, weight: .medium)
+        return settings.artistSide == .left ? (min(artist, leftRoom), min(title, rightRoom))
+                                            : (min(title, leftRoom), min(artist, rightRoom))
     }
+    /// Both wings get the wider width so the notch stays centred.
+    var wingWidth: CGFloat {
+        let text = textWidths
+        return max(text.left + leftExtra, text.right + rightExtra) + wingMargins
+    }
+    private func closedWidth(wing: CGFloat) -> CGFloat { notchWidth + 2 * wing + 2 * Self.closedTopRadius }
+    var closedSize: CGSize { CGSize(width: closedWidth(wing: wingWidth), height: notchHeight) }
     var openSize: CGSize {
-        CGSize(width: max(Self.openWidth, closedSize.width) + 2 * Self.openTopRadius,
-               height: notchHeight + openContentHeight)
+        CGSize(width: openWidth + 2 * Self.openTopRadius, height: notchHeight + openContentHeight)
     }
     /// Tucked exactly behind the camera housing, so it's invisible.
     var restingSize: CGSize { CGSize(width: notchWidth, height: notchHeight) }
@@ -108,7 +144,8 @@ final class NotchModel: ObservableObject {
         player.hasTrack && (!settings.hideWhenPaused || player.isPlaying)
     }
 
-    /// The chosen text colour: song title, artist, song indicator and bars.
+    /// The chosen colour: closed notch text, song indicator, progress and
+    /// anything that's switched on.
     var colour: Color {
         switch settings.textColour {
         case .album: return settings.vividAlbumColour ? player.accent : player.accentPlain
@@ -116,6 +153,9 @@ final class NotchModel: ObservableObject {
         case .custom: return settings.customColour
         }
     }
+    /// Title and artist in the open player.
+    var titleColour: Color { settings.titleStyle == .white ? .white : colour }
+    var artistColour: Color { settings.titleStyle == .white ? .secondaryOnBlack : colour }
 }
 
 /// The notch outline: square top edge that curves inward into the screen edge,
@@ -158,6 +198,10 @@ struct NotchRootView: View {
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var settings = VizorSettings.shared
+    // The open player's height depends on what these have to show.
+    @ObservedObject var lyrics = LyricsStore.shared
+    @ObservedObject var devices = DeviceStore.shared
+    @ObservedObject var web = SpotifyWeb.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var hero
 
@@ -209,6 +253,8 @@ struct NotchRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(shapeAnimation(to: phase), value: phase)
+        // A new song or panel resizes the notch in place, without a bounce.
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: size)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.65), value: model.isHovering)
         .preferredColorScheme(.dark)
     }
@@ -260,21 +306,25 @@ struct ClosedView: View {
     private enum Wing { case left, right }
 
     var body: some View {
+        // Text hugs the camera on both sides; art and indicator hold the ends.
         HStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 if settings.showAlbumArt {
                     ArtworkView(size: model.artSize, radius: 5)
                         .matchedGeometryEffect(id: "artwork", in: hero)
                 }
+                Spacer(minLength: 0)
                 wingText(.left)
             }
-            .padding(.leading, 8)
-            .frame(width: model.wingWidth, alignment: .leading)
+            .padding(.leading, model.edgeMargin)
+            .padding(.trailing, NotchModel.gap)
+            .frame(width: model.wingWidth)
 
             Color.clear.frame(width: model.notchWidth)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 wingText(.right)
+                Spacer(minLength: 0)
                 switch settings.notchIndicator {
                 case .discoBall, .discoBallOnly:
                     DiscoBallIndicator(showRing: settings.notchIndicator == .discoBall, colour: model.colour,
@@ -288,8 +338,9 @@ struct ClosedView: View {
                     EmptyView()
                 }
             }
-            .padding(.trailing, 8)
-            .frame(width: model.wingWidth, alignment: .trailing)
+            .padding(.leading, NotchModel.gap)
+            .padding(.trailing, model.edgeMargin)
+            .frame(width: model.wingWidth)
         }
         .frame(height: model.notchHeight)
         .onChange(of: titleText) { tickerStart = Date() }
@@ -322,16 +373,17 @@ struct ClosedView: View {
     /// Artist on the chosen side and the title on the other; with the artist
     /// hidden, the title runs across both wings.
     @ViewBuilder private func wingText(_ wing: Wing) -> some View {
-        let width = wing == .left ? model.leftTextWidth : model.rightTextWidth
+        let widths = model.textWidths
+        let width = wing == .left ? widths.left : widths.right
         if !settings.showArtist {
             SplitTickerSegment(side: wing == .left ? .left : .right, text: titleText,
-                               size: 11, weight: .semibold, color: model.colour,
-                               segmentWidth: width, leftWidth: model.leftTextWidth, start: tickerStart)
+                               size: TextSize.small, weight: .semibold, color: model.colour,
+                               segmentWidth: width, leftWidth: widths.left, start: tickerStart)
         } else if (wing == .left) == (settings.artistSide == .left) {
-            MarqueeText(text: player.artist, size: 11, weight: .medium, color: model.colour,
+            MarqueeText(text: player.artist, size: TextSize.small, weight: .medium, color: model.colour,
                         width: width)
         } else {
-            MarqueeText(text: titleText, size: 11, weight: .semibold, color: model.colour,
+            MarqueeText(text: titleText, size: TextSize.small, weight: .semibold, color: model.colour,
                         width: width)
                 .id(lyricLine == nil ? "title" : "lyric")
                 .transition(.opacity)
@@ -385,7 +437,7 @@ struct PeekView: View {
                     .offset(y: -2)
             }
         }
-        .foregroundStyle(.white.opacity(kind == .resume ? 0.85 : 0.6))
+        .foregroundStyle(kind == .resume ? .white : .secondaryOnBlack)
         .symbolEffect(.bounce, value: taps)
         .scaleEffect(hovering && !reduceMotion ? 1.15 : 1)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: hovering)
@@ -402,21 +454,27 @@ struct OpenPlayerView: View {
 
     /// One inset for everything: art, progress bar and the outermost icons all
     /// line up with it on both sides.
-    static let inset: CGFloat = 22
-    static let bottomInset: CGFloat = 20
-    private static let artSize: CGFloat = 64
-    private static let rowSpacing: CGFloat = 14
+    static let inset: CGFloat = 20
+    private static let topGap: CGFloat = 8
+    private static let bottomInset: CGFloat = 16
+    private static let artSize: CGFloat = 56
+    private static let rowSpacing: CGFloat = 12
     private static let likeWidth: CGFloat = 24
+    /// Everything except the progress section and a panel.
+    static let fixedHeight = topGap + artSize + TransportControls.topPadding + TransportControls.height + bottomInset
     /// Exactly what's left of the row, so nothing overflows into the margins.
-    private static var textWidth: CGFloat {
-        NotchModel.openWidth - 2 * inset - artSize - 2 * rowSpacing - likeWidth
+    private var textWidth: CGFloat {
+        model.openWidth - 2 * Self.inset - Self.artSize - 2 * Self.rowSpacing - Self.likeWidth
     }
 
-    /// Lyrics view: a 36 pt header, 12 pt gap and the lyrics, in place of the 64 pt art row.
+    /// With a panel open, a 36 pt header, a gap and the panel replace the art row.
     private static let compactArt: CGFloat = 36
-    static let lyricsExtraHeight: CGFloat = compactArt + 12 + LyricsPanel.height - artSize
-    private static var compactTextWidth: CGFloat {
-        NotchModel.openWidth - 2 * inset - compactArt - 10 - rowSpacing - likeWidth
+    private static let panelGap: CGFloat = 12
+    static func panelExtraHeight(_ panel: CGFloat?) -> CGFloat {
+        panel.map { compactArt + panelGap + $0 - artSize } ?? 0
+    }
+    private var compactTextWidth: CGFloat {
+        model.openWidth - 2 * Self.inset - Self.compactArt - 2 * Self.rowSpacing - Self.likeWidth
     }
 
     var body: some View {
@@ -426,7 +484,7 @@ struct OpenPlayerView: View {
                 Group {
                     if model.panel == .lyrics { LyricsPanel() } else { DevicesPanel() }
                 }
-                .padding(.top, 12)
+                .padding(.top, Self.panelGap)
                 .transition(.opacity)
             } else {
                 artRow
@@ -436,10 +494,10 @@ struct OpenPlayerView: View {
                 .padding(.top, WaveformScrubber.topPadding(timeAbove: settings.timeAbovePlayhead))
 
             TransportControls()
-                .padding(.top, 10)
+                .padding(.top, TransportControls.topPadding)
         }
         .padding(.horizontal, Self.inset)
-        .padding(.top, model.notchHeight + 14)
+        .padding(.top, model.notchHeight + Self.topGap)
         .padding(.bottom, Self.bottomInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) { topStrip }
@@ -463,13 +521,13 @@ struct OpenPlayerView: View {
             ArtworkView(size: Self.compactArt, radius: 8)
                 .matchedGeometryEffect(id: "artwork", in: hero)
             VStack(alignment: .leading, spacing: 1) {
-                MarqueeText(text: player.title, size: 13, weight: .semibold,
-                            color: model.colour, width: Self.compactTextWidth)
-                MarqueeText(text: player.artist, size: 12, weight: .regular,
-                            color: model.colour, width: Self.compactTextWidth)
+                MarqueeText(text: player.title, size: TextSize.body, weight: .semibold,
+                            color: model.titleColour, width: compactTextWidth)
+                MarqueeText(text: player.artist, size: TextSize.small, weight: .medium,
+                            color: model.artistColour, width: compactTextWidth)
             }
-            .frame(width: Self.compactTextWidth, alignment: .leading)
-            .padding(.leading, 10)
+            .frame(width: compactTextWidth, alignment: .leading)
+            .padding(.leading, Self.rowSpacing)
             Spacer(minLength: Self.rowSpacing)
             LikeButton(edgeWidth: Self.likeWidth)
         }
@@ -480,16 +538,15 @@ struct OpenPlayerView: View {
     // any extra width so neither drifts off the inset.
     private var artRow: some View {
             HStack(alignment: .center, spacing: 0) {
-                ArtworkView(size: Self.artSize, radius: 12)
+                ArtworkView(size: Self.artSize, radius: 10)
                     .matchedGeometryEffect(id: "artwork", in: hero)
-                    .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
-                VStack(alignment: .leading, spacing: 3) {
-                    MarqueeText(text: player.title, size: 15, weight: .semibold,
-                                color: model.colour, width: Self.textWidth)
-                    MarqueeText(text: player.artist, size: 13, weight: .regular,
-                                color: model.colour, width: Self.textWidth)
+                VStack(alignment: .leading, spacing: 2) {
+                    MarqueeText(text: player.title, size: TextSize.title, weight: .semibold,
+                                color: model.titleColour, width: textWidth)
+                    MarqueeText(text: player.artist, size: TextSize.body, weight: .regular,
+                                color: model.artistColour, width: textWidth)
                 }
-                .frame(width: Self.textWidth, alignment: .leading)
+                .frame(width: textWidth, alignment: .leading)
                 .padding(.leading, Self.rowSpacing)
                 Spacer(minLength: Self.rowSpacing)
                 LikeButton(edgeWidth: Self.likeWidth)
@@ -520,7 +577,7 @@ struct OpenPlayerView: View {
 
     private func lyricsButton(edge: HorizontalAlignment) -> some View {
         ControlButton(symbol: model.showingLyrics ? "quote.bubble.fill" : "quote.bubble", size: 12,
-                      tint: model.showingLyrics ? model.colour : .white.opacity(0.5),
+                      tint: model.showingLyrics ? model.colour : .secondaryOnBlack,
                       label: model.showingLyrics ? "Hide lyrics" : "Show lyrics",
                       box: CGSize(width: 28, height: min(model.notchHeight, 28))) {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
@@ -534,8 +591,8 @@ struct OpenPlayerView: View {
     /// Spotify Connect: play on a phone, speaker or TV.
     private var devicesButton: some View {
         let on = model.panel == .devices
-        return ControlButton(symbol: "hifispeaker.2" + (on ? ".fill" : ""), size: 12,
-                             tint: on ? model.colour : .white.opacity(0.5),
+        return ControlButton(symbol: "hifispeaker" + (on ? ".fill" : ""), size: 12,
+                             tint: on ? model.colour : .secondaryOnBlack,
                              label: on ? "Hide devices" : "Play on another device",
                              box: CGSize(width: 28, height: min(model.notchHeight, 28))) {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
@@ -547,7 +604,7 @@ struct OpenPlayerView: View {
     }
 
     private func settingsButton(edge: HorizontalAlignment) -> some View {
-        ControlButton(symbol: "gearshape.fill", size: 12, tint: .white.opacity(0.5),
+        ControlButton(symbol: "gearshape.fill", size: 12, tint: .secondaryOnBlack,
                       label: "Vizor Settings",
                       box: CGSize(width: 28, height: min(model.notchHeight, 28)),
                       alignment: edge == .leading ? .leading : .trailing) {
@@ -560,8 +617,7 @@ struct OpenPlayerView: View {
 
     /// Width of one top corner, from the icon's box to just short of the camera housing.
     private var cornerRoom: CGFloat {
-        let contentWidth = max(NotchModel.openWidth, model.closedSize.width)
-        return (contentWidth - model.notchWidth) / 2 - Self.inset + ControlButton.glyphPad - 10
+        (model.openWidth - model.notchWidth) / 2 - Self.inset + ControlButton.glyphPad - 10
     }
 }
 
@@ -581,7 +637,7 @@ struct LikeButton: View {
         let usable = web.isConnected && pausedUntil == nil
         ControlButton(
             symbol: liked ? "heart.fill" : "heart", size: 16,
-            tint: liked ? model.colour.opacity(usable ? 1 : 0.5) : .white.opacity(usable ? 0.85 : 0.35),
+            tint: liked ? model.colour.opacity(usable ? 1 : 0.5) : (usable ? .secondaryOnBlack : .disabledOnBlack),
             label: pausedUntil.map { "Spotify has paused likes for Vizor until \($0.formatted(date: .omitted, time: .shortened))" }
                 ?? (liked ? "Remove from Liked Songs"
                     : (web.isConnected ? "Add to Liked Songs" : "Connect Spotify to like songs")),
@@ -753,14 +809,17 @@ struct TransportControls: View {
     @State private var forwardTaps = 0
     @State private var backTaps = 0
 
+    static let topPadding: CGFloat = 8
+    static let height: CGFloat = 40
+
     var body: some View {
-        buttons.frame(height: 48)
+        buttons.frame(height: Self.height)
     }
 
     private var buttons: some View {
         HStack(spacing: 0) {
             ControlButton(symbol: "shuffle", size: 14,
-                          tint: player.shuffle ? model.colour : .white.opacity(0.55),
+                          tint: player.shuffle ? model.colour : .secondaryOnBlack, dot: player.shuffle,
                           label: player.shuffle ? "Turn off shuffle" : "Shuffle",
                           alignment: .leading) {
                 player.toggleShuffle()
@@ -781,7 +840,8 @@ struct TransportControls: View {
             .symbolEffect(.bounce, value: forwardTaps)
             Spacer()
             ControlButton(symbol: player.repeatMode == .track ? "repeat.1" : "repeat", size: 14,
-                          tint: player.repeatMode == .off ? .white.opacity(0.55) : model.colour,
+                          tint: player.repeatMode == .off ? .secondaryOnBlack : model.colour,
+                          dot: player.repeatMode != .off,
                           label: repeatLabel, alignment: .trailing) {
                 player.cycleRepeat()
             }
@@ -863,7 +923,7 @@ struct VolumeControl: View {
 
     private var speaker: some View {
         ControlButton(symbol: Self.symbol(for: level), size: 12,
-                      tint: .white.opacity(open ? 0.85 : 0.5),
+                      tint: open ? .white : .secondaryOnBlack,
                       label: level > 0 ? "Mute" : "Unmute",
                       box: CGSize(width: Self.iconBox, height: min(height, 28)),
                       alignment: edge == .leading ? .leading : .trailing) {
@@ -911,14 +971,14 @@ struct PlayPauseButton: View {
     var body: some View {
         Button { player.playPause() } label: {
             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: 20, weight: .bold))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 48, height: 48)
+                .frame(width: TransportControls.height, height: TransportControls.height)
                 .contentShape(Circle())
         }
         .buttonStyle(PressableButtonStyle())
-        .background(Circle().fill(.white.opacity(hovering ? 0.2 : 0.14)))
+        .background(Circle().fill(hovering ? Color.white.opacity(0.2) : .trackOnBlack))
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
         .help(player.isPlaying ? "Pause" : "Play")
@@ -953,6 +1013,8 @@ struct ControlButton: View {
     let symbol: String
     var size: CGFloat = 15
     var tint: Color = .white
+    /// A dot underneath: on, without relying on colour alone.
+    var dot = false
     var label: String
     var box = CGSize(width: 36, height: 32)
     /// Where the icon sits in its box; edge buttons align to the inset.
@@ -968,9 +1030,13 @@ struct ControlButton: View {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(tint)
+                .overlay(alignment: .bottom) {
+                    Circle().fill(tint).frame(width: 3, height: 3)
+                        .offset(y: 6).opacity(dot ? 1 : 0)
+                }
                 .padding(Self.glyphPad)
                 .flattenedForRender()
-                .background(Circle().fill(.white.opacity(hovering ? 0.12 : 0)))
+                .background(Circle().fill(Color.hoverOnBlack.opacity(hovering ? 1 : 0)))
                 .frame(width: box.width, height: box.height, alignment: alignment)
                 .contentShape(Rectangle())
         }
@@ -996,7 +1062,7 @@ struct SlimBar: View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.16))
+                Capsule().fill(Color.trackOnBlack)
                 Capsule().fill(colour).frame(width: width * min(max(fraction, 0), 1))
             }
             .frame(height: active ? 7 : 4)
@@ -1013,43 +1079,7 @@ struct SlimBar: View {
     }
 }
 
-struct ProgressScrubber: View {
-    @ObservedObject var player = SpotifyPlayer.shared
-    @ObservedObject var model = NotchModel.shared
-    @State private var dragFraction: Double?
-    @State private var hovering = false
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            let duration = max(player.duration, 1)
-            let fraction = dragFraction ?? min(player.position(at: context.date) / duration, 1)
-            VStack(spacing: 4) {
-                SlimBar(fraction: fraction, colour: model.colour,
-                        active: hovering || dragFraction != nil,
-                        onChange: { dragFraction = $0 },
-                        onEnd: { f in
-                            player.seek(to: f * player.duration)
-                            dragFraction = nil
-                        })
-                HStack {
-                    Text(Self.format(fraction * player.duration))
-                    Spacer()
-                    Text("-" + Self.format(max(0, player.duration - fraction * player.duration)))
-                }
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.5))
-            }
-        }
-        .onHover { hovering = $0 }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Playback position")
-        .accessibilityValue("\(Self.format(player.position())) of \(Self.format(player.duration))")
-        .accessibilityAdjustableAction { direction in
-            let step: Double = direction == .increment ? 10 : -10
-            player.seek(to: min(max(player.position() + step, 0), player.duration))
-        }
-    }
-
+enum TimeText {
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let s = Int(seconds)
@@ -1059,8 +1089,8 @@ struct ProgressScrubber: View {
 
 // MARK: - Lyrics
 
-/// Four large lines that follow the song: the line being sung in bold white,
-/// the one before faded, the next ones a little brighter. Click a line to jump
+/// Four large lines that follow the song: the line being sung in white, the one
+/// before faded, the next ones a little brighter and smaller. Click a line to jump
 /// to it. Lyrics without timing are shown as a plain list you can scroll.
 struct LyricsPanel: View {
     @ObservedObject var store = LyricsStore.shared
@@ -1069,7 +1099,17 @@ struct LyricsPanel: View {
 
     static let lineHeight: CGFloat = 26
     static let visibleLines = 4
-    static var height: CGFloat { lineHeight * CGFloat(visibleLines) }
+    static var fullHeight: CGFloat { lineHeight * CGFloat(visibleLines) }
+    static let messageHeight: CGFloat = 28
+
+    /// Messages take one row. Loading keeps the full height, since most songs
+    /// have lyrics and the panel would otherwise open in two steps.
+    static func height(for state: LyricsStore.State) -> CGFloat {
+        switch state {
+        case .unavailable, .failed: return messageHeight
+        case .idle, .loading, .loaded: return fullHeight
+        }
+    }
 
     var body: some View {
         Group {
@@ -1086,8 +1126,8 @@ struct LyricsPanel: View {
                                                 album: player.album, duration: player.duration, retry: true)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.8))
+                    .font(.system(size: TextSize.body, weight: .semibold))
+                    .foregroundStyle(.white)
                 }
             case .loaded(.synced(let lines)):
                 TimelineView(.periodic(from: .now, by: 0.25)) { context in
@@ -1098,7 +1138,7 @@ struct LyricsPanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: Self.height, alignment: .topLeading)
+        .frame(height: Self.height(for: store.state), alignment: .topLeading)
         .clipped()
     }
 
@@ -1110,11 +1150,12 @@ struct LyricsPanel: View {
                 let isCurrent = i == current
                 let text = lines[i].text.isEmpty ? "♪" : lines[i].text
                 Text(text)
-                    .font(.system(size: isCurrent ? 18 : 16, weight: .bold))
-                    .foregroundStyle(.white.opacity(isCurrent ? 1 : (current.map { i < $0 } ?? false) ? 0.3 : 0.45))
+                    .font(.system(size: TextSize.lyric, weight: .bold))
+                    .foregroundStyle(.white.opacity(isCurrent ? 1 : (current.map { i < $0 } ?? false) ? 0.35 : 0.5))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .truncationMode(.tail)
+                    .scaleEffect(isCurrent ? 1 : 0.86, anchor: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: Self.lineHeight)
                     .contentShape(Rectangle())
@@ -1132,12 +1173,12 @@ struct LyricsPanel: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("These lyrics aren't time-synced")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .font(.system(size: TextSize.small, weight: .medium))
+                    .foregroundStyle(Color.secondaryOnBlack)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     Text(line.isEmpty ? " " : line)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .font(.system(size: TextSize.body, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1148,20 +1189,21 @@ struct LyricsPanel: View {
         HStack(spacing: 8) {
             if spinner { ProgressView().controlSize(.small) }
             Text(text)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.45))
+                .font(.system(size: TextSize.body))
+                .foregroundStyle(Color.secondaryOnBlack)
         }
-        .frame(height: Self.lineHeight)
+        .frame(height: Self.messageHeight)
     }
 }
 
 // MARK: - Waveform progress
 
-/// Song progress, drawn as a waveform or a classic bar (Settings → Appearance).
+/// Song progress, drawn as a waveform or a classic bar (Settings → Player).
 /// Waveform: played lines run in a gradient from a deeper to a lighter shade of
 /// the text colour; the lines around the playhead gently move while music plays,
 /// each with its own soft glow that rises and falls with it. The elapsed time
-/// can ride above the playhead in a small pill, or sit at the left.
+/// can ride above the playhead in a small pill, or sit at the left; the time left
+/// is at the right, on the same line.
 struct WaveformScrubber: View {
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var model = NotchModel.shared
@@ -1175,12 +1217,11 @@ struct WaveformScrubber: View {
     static let waveHeight: CGFloat = 20
     static let barHeight: CGFloat = 12
     /// Room above the track for the pill and its point.
-    static let pillArea: CGFloat = 24
+    static let pillArea: CGFloat = 22
     /// Extra room around the waveform so its glow is never cut off.
     private static let glowRoom: CGFloat = 10
-    private static let timesHeight: CGFloat = 16   // 4 spacing + 12 label
 
-    static func topPadding(timeAbove: Bool) -> CGFloat { timeAbove ? 2 : 14 }
+    static func topPadding(timeAbove: Bool) -> CGFloat { timeAbove ? 8 : 12 }
 
     static func trackHeight(_ style: VizorSettings.ProgressStyle) -> CGFloat {
         style == .waveform ? waveHeight : barHeight
@@ -1188,7 +1229,7 @@ struct WaveformScrubber: View {
 
     /// Height of the whole progress section, so the player can size itself.
     static func sectionHeight(style: VizorSettings.ProgressStyle, timeAbove: Bool) -> CGFloat {
-        topPadding(timeAbove: timeAbove) + (timeAbove ? pillArea : 0) + trackHeight(style) + timesHeight
+        topPadding(timeAbove: timeAbove) + (timeAbove ? pillArea : 0) + trackHeight(style)
     }
 
     var body: some View {
@@ -1202,13 +1243,17 @@ struct WaveformScrubber: View {
             let duration = max(player.duration, 1)
             let fraction = dragFraction ?? min(player.position(at: context.date) / duration, 1)
             let time = context.date.timeIntervalSinceReferenceDate
-            VStack(spacing: 4) {
+            HStack(alignment: .bottom, spacing: 8) {
+                if !timeAbove {
+                    timeLabel(fraction * player.duration, longest: TimeText.format(player.duration),
+                              alignment: .leading, height: trackHeight)
+                }
                 GeometryReader { geo in
                     let width = max(geo.size.width, 1)
                     let playX = width * fraction
                     ZStack(alignment: .topLeading) {
                         if timeAbove {
-                            TimePill(text: ProgressScrubber.format(fraction * player.duration))
+                            TimePill(text: TimeText.format(fraction * player.duration))
                                 .position(x: min(max(playX, TimePill.width / 2), width - TimePill.width / 2),
                                           y: TimePill.totalHeight / 2)
                         }
@@ -1240,25 +1285,29 @@ struct WaveformScrubber: View {
                     )
                 }
                 .frame(height: pillArea + trackHeight)
-                HStack {
-                    if !timeAbove {
-                        Text(ProgressScrubber.format(fraction * player.duration))
-                    }
-                    Spacer()
-                    Text("-" + ProgressScrubber.format(max(0, player.duration - fraction * player.duration)))
-                }
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.5))
+                timeLabel(max(0, player.duration - fraction * player.duration), prefix: "-",
+                          longest: "-" + TimeText.format(player.duration),
+                          alignment: .trailing, height: trackHeight)
             }
         }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Playback position")
-        .accessibilityValue("\(ProgressScrubber.format(player.position())) of \(ProgressScrubber.format(player.duration))")
+        .accessibilityValue("\(TimeText.format(player.position())) of \(TimeText.format(player.duration))")
         .accessibilityAdjustableAction { direction in
             let step: Double = direction == .increment ? 10 : -10
             player.seek(to: min(max(player.position() + step, 0), player.duration))
         }
+    }
+
+    /// As wide as the longest time it will show, so the track never shifts.
+    private func timeLabel(_ seconds: Double, prefix: String = "", longest: String,
+                           alignment: Alignment, height: CGFloat) -> some View {
+        Text(longest).hidden()
+            .overlay(alignment: alignment) { Text(prefix + TimeText.format(seconds)).fixedSize() }
+            .font(.system(size: TextSize.time, weight: .medium).monospacedDigit())
+            .foregroundStyle(Color.secondaryOnBlack)
+            .frame(height: height)
     }
 
     /// Draws the waveform inside a canvas that has `inset` points of spare room
@@ -1345,7 +1394,7 @@ struct ClassicBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.16))
+                Capsule().fill(Color.trackOnBlack)
                 Capsule().fill(colour).frame(width: geo.size.width * min(max(fraction, 0), 1))
             }
             .frame(height: active ? 7 : 4)
@@ -1360,19 +1409,18 @@ struct ClassicBar: View {
 struct TimePill: View {
     let text: String
 
-    static let width: CGFloat = 42
-    static let pillHeight: CGFloat = 18
-    static let pointHeight: CGFloat = 5
+    static let width: CGFloat = 38
+    static let pillHeight: CGFloat = 16
+    static let pointHeight: CGFloat = 4
     static var totalHeight: CGFloat { pillHeight + pointHeight }
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+            .font(.system(size: TextSize.time, weight: .medium).monospacedDigit())
             .foregroundStyle(.white)
             .frame(width: Self.width, height: Self.pillHeight)
             .padding(.bottom, Self.pointHeight)
-            .background(PillWithPoint(pillHeight: Self.pillHeight).fill(.white.opacity(0.17)))
-            .overlay(PillWithPoint(pillHeight: Self.pillHeight).stroke(.white.opacity(0.22), lineWidth: 0.75))
+            .background(PillWithPoint(pillHeight: Self.pillHeight).fill(Color.trackOnBlack))
             .allowsHitTesting(false)
     }
 }
@@ -1423,9 +1471,9 @@ struct ArtworkView: View {
                     .id(ObjectIdentifier(art))
                     .transition(.opacity)
             } else {
-                Color.white.opacity(0.1)
+                Color.trackOnBlack
                 Image(systemName: "music.note")
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.secondaryOnBlack)
                     .font(.system(size: size * 0.42))
             }
         }

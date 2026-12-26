@@ -70,7 +70,6 @@ final class NotchWindowController {
             // The open player's height depends on these.
             settings.$progressStyle.map { _ in () }.eraseToAnyPublisher(),
             settings.$timeAbovePlayhead.map { _ in () }.eraseToAnyPublisher(),
-            model.$panel.map { _ in () }.eraseToAnyPublisher(),
         ])
         .receive(on: RunLoop.main)
         .sink { [weak self] in self?.layout() }
@@ -115,7 +114,7 @@ final class NotchWindowController {
         model.notchHeight = notchHeight
         model.hasHardwareNotch = screen.safeAreaInsets.top > 0
 
-        let size = CGSize(width: model.openSize.width + 40, height: model.openSize.height + 30)
+        let size = CGSize(width: model.maxOpenSize.width + 40, height: model.maxOpenSize.height + 30)
         panel.setFrame(CGRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height,
                               width: size.width, height: size.height), display: true)
     }

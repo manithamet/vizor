@@ -53,6 +53,13 @@ final class VizorSettings: ObservableObject {
         }
     }
 
+    /// Title and artist in the open player.
+    enum TitleStyle: String, CaseIterable, Identifiable {
+        case white, coloured
+        var id: String { rawValue }
+        var label: String { rawValue.capitalized }
+    }
+
     /// What happens around the heart when you like a song.
     enum LikeAnimation: String, CaseIterable, Identifiable {
         case glow, fireworks, sparks, off
@@ -106,6 +113,9 @@ final class VizorSettings: ObservableObject {
     @Published var vividAlbumColour: Bool { didSet { defaults.set(vividAlbumColour, forKey: "vividAlbumColour") } }
     @Published var showLyricsButton: Bool { didSet { defaults.set(showLyricsButton, forKey: "showLyricsButton") } }
     @Published var showDevicesButton: Bool { didSet { defaults.set(showDevicesButton, forKey: "showDevicesButton") } }
+    /// The closed notch is only as wide as the song needs, up to the text width.
+    @Published var shrinkToFit: Bool { didSet { defaults.set(shrinkToFit, forKey: "shrinkToFit") } }
+    @Published var titleStyle: TitleStyle { didSet { defaults.set(titleStyle.rawValue, forKey: "titleStyle") } }
     /// The closed notch shows the line being sung in place of the song title.
     @Published var lyricLineInNotch: Bool { didSet { defaults.set(lyricLineInNotch, forKey: "lyricLineInNotch") } }
 
@@ -119,6 +129,7 @@ final class VizorSettings: ObservableObject {
             "progressStyle": ProgressStyle.waveform.rawValue,
             "playheadGlow": true, "timeAbovePlayhead": true, "vividAlbumColour": true,
             "showLyricsButton": true, "showDevicesButton": true, "lyricLineInNotch": false,
+            "shrinkToFit": true, "titleStyle": TitleStyle.white.rawValue,
         ])
         // Earlier versions had a two-way "Album colour / White" setting.
         if defaults.object(forKey: "textColour") == nil {
@@ -162,6 +173,8 @@ final class VizorSettings: ObservableObject {
         vividAlbumColour = defaults.bool(forKey: "vividAlbumColour")
         showLyricsButton = defaults.bool(forKey: "showLyricsButton")
         showDevicesButton = defaults.bool(forKey: "showDevicesButton")
+        shrinkToFit = defaults.bool(forKey: "shrinkToFit")
+        titleStyle = TitleStyle(rawValue: defaults.string(forKey: "titleStyle") ?? "") ?? .white
         lyricLineInNotch = defaults.bool(forKey: "lyricLineInNotch")
     }
 
@@ -196,8 +209,9 @@ final class SettingsWindowController {
             let tabs = NSTabViewController()
             tabs.tabStyle = .toolbar
             tabs.addTabViewItem(Self.tab(GeneralPane(), label: "General", symbol: "gearshape"))
-            tabs.addTabViewItem(Self.tab(AppearancePane(), label: "Appearance", symbol: "textformat",
-                                         scrollingHeight: 560))
+            tabs.addTabViewItem(Self.tab(NotchPane(), label: "Notch", symbol: "rectangle.topthird.inset.filled"))
+            tabs.addTabViewItem(Self.tab(PlayerPane(), label: "Player", symbol: "play.circle"))
+            tabs.addTabViewItem(Self.tab(LyricsPane(), label: "Lyrics", symbol: "quote.bubble"))
             tabs.addTabViewItem(Self.tab(SpotifyPane(), label: "Spotify", symbol: "music.note"))
 
             let w = NSWindow(contentViewController: tabs)
@@ -213,20 +227,11 @@ final class SettingsWindowController {
 
     /// Each pane is as tall as its content; the window resizes to fit the
     /// selected tab (and when a pane grows, e.g. the Custom colour row).
-    /// With `scrollingHeight`, the pane is that tall and scrolls (for panes with
-    /// many options); without it, the pane is exactly as tall as its content.
-    private static func tab<V: View>(_ view: V, label: String, symbol: String,
-                                     scrollingHeight: CGFloat? = nil) -> NSTabViewItem {
-        let host: NSHostingController<AnyView>
-        if let scrollingHeight {
-            host = NSHostingController(rootView: AnyView(view
-                .frame(width: paneWidth, height: scrollingHeight)))
-        } else {
-            host = NSHostingController(rootView: AnyView(view
-                .scrollDisabled(true)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: paneWidth)))
-        }
+    private static func tab<V: View>(_ view: V, label: String, symbol: String) -> NSTabViewItem {
+        let host = NSHostingController(rootView: view
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: paneWidth))
         host.sizingOptions = [.preferredContentSize]
         host.title = label
         let item = NSTabViewItem(viewController: host)
@@ -239,6 +244,20 @@ final class SettingsWindowController {
 }
 
 // MARK: - Panes
+
+/// Explains a section, under it.
+private struct Footer: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.caption).foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
 
 struct GeneralPane: View {
     @ObservedObject var settings = VizorSettings.shared
@@ -256,22 +275,35 @@ struct GeneralPane: View {
                         }
                     }
                 Toggle("Show icon in menu bar", isOn: $settings.showMenuBarIcon)
+            } footer: {
                 if !settings.showMenuBarIcon {
-                    Text("Vizor keeps running. To get back here, open the player and click the gear, or open Vizor again from Spotlight or Applications.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Footer("To get back here, click the gear in the player, or open Vizor again from Spotlight or Applications.")
                 }
             }
 
-            Section("Behaviour") {
+            Section {
                 Picker("Open on hover", selection: $settings.hoverDelay) {
                     ForEach(VizorSettings.HoverDelay.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 Toggle("Hide when paused", isOn: $settings.hideWhenPaused)
-                Text("When the notch is hidden, point at it and a play button peeks out.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            } footer: {
+                Footer("While hidden, point at the notch and a play button peeks out.")
+            }
+
+            Section {
+                Picker("Colour", selection: $settings.textColour) {
+                    ForEach(VizorSettings.TextColour.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if settings.textColour == .custom {
+                    ColorPicker("Custom colour", selection: $settings.customColour, supportsOpacity: false)
+                }
+                if settings.textColour == .album {
+                    Toggle("Vivid album colours", isOn: $settings.vividAlbumColour)
+                }
+            } footer: {
+                Footer("For the notch text, song indicator, progress and anything switched on.")
             }
 
             Section {
@@ -288,97 +320,116 @@ struct GeneralPane: View {
     }
 }
 
-struct AppearancePane: View {
+/// The closed notch.
+struct NotchPane: View {
     @ObservedObject var settings = VizorSettings.shared
+
+    private var showsBall: Bool {
+        settings.notchIndicator == .discoBall || settings.notchIndicator == .discoBallOnly
+    }
 
     var body: some View {
         Form {
-            Section("Text") {
-                Toggle("Show artist", isOn: $settings.showArtist)
-                Picker("Artist side", selection: $settings.artistSide) {
-                    ForEach(VizorSettings.ArtistSide.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .disabled(!settings.showArtist)
-                Text(settings.showArtist
-                     ? "The song title shows on the other side."
-                     : "The song title scrolls across both sides of the notch.")
-                    .font(.caption).foregroundStyle(.secondary)
+            Section {
                 LabeledContent("Text width") {
                     HStack {
                         Slider(value: $settings.marqueeWidth, in: 60...160, step: 10)
                         Text("\(Int(settings.marqueeWidth)) pt").monospacedDigit().frame(width: 48, alignment: .trailing)
                     }
                 }
+                Toggle("Shrink to fit short titles", isOn: $settings.shrinkToFit)
+                    .disabled(settings.lyricLineInNotch)
                 Picker("Scroll speed", selection: $settings.scrollSpeed) {
                     ForEach(VizorSettings.ScrollSpeed.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
+            } footer: {
+                Footer(settings.lyricLineInNotch
+                       ? "The notch keeps its full width while it shows lyrics."
+                       : "Longer text scrolls.")
             }
 
-            Section("Colour") {
-                Picker("Text colour", selection: $settings.textColour) {
-                    ForEach(VizorSettings.TextColour.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                if settings.textColour == .custom {
-                    ColorPicker("Custom colour", selection: $settings.customColour, supportsOpacity: false)
-                }
-                Toggle("Vivid album colours", isOn: $settings.vividAlbumColour)
-                    .disabled(settings.textColour != .album)
-                Text("Used for the song title and artist, the song indicator, and the progress bar. Vivid brightens the colour taken from album art so it always reads clearly.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Section("Notch") {
+            Section {
                 Toggle("Show album art", isOn: $settings.showAlbumArt)
-                Toggle("Lyric line instead of the song title", isOn: $settings.lyricLineInNotch)
-                Text("Shows the line being sung, when the song has time-synced lyrics. Lyrics are looked up on LRCLIB for every song while this is on.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Show artist", isOn: $settings.showArtist)
+                if settings.showArtist {
+                    Picker("Artist side", selection: $settings.artistSide) {
+                        ForEach(VizorSettings.ArtistSide.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+
+            Section {
                 Picker("Song indicator", selection: $settings.notchIndicator) {
                     ForEach(VizorSettings.NotchIndicator.allCases) { Text($0.label).tag($0) }
                 }
-                .pickerStyle(.segmented)
-                Picker("Ball style", selection: $settings.discoStyle) {
-                    ForEach(DiscoBall.Style.allCases) { Text($0.label).tag($0) }
+                if showsBall {
+                    Picker("Ball style", selection: $settings.discoStyle) {
+                        ForEach(DiscoBall.Style.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Toggle("Spin the ball", isOn: $settings.discoSpins)
+                }
+            } footer: {
+                if showsBall { Footer("Turn off spinning to save battery.") }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// The open player.
+struct PlayerPane: View {
+    @ObservedObject var settings = VizorSettings.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Title and artist", selection: $settings.titleStyle) {
+                    ForEach(VizorSettings.TitleStyle.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .disabled(settings.notchIndicator != .discoBall && settings.notchIndicator != .discoBallOnly)
-                Toggle("Spin the ball", isOn: $settings.discoSpins)
-                    .disabled(settings.notchIndicator != .discoBall && settings.notchIndicator != .discoBallOnly)
-                Text("The disco ball turns while music plays; its ring fills as the song goes on. Album reflects mostly the album colour with a few others here and there, Club coloured stage lights, and Studio a quiet room with one warm light. Turn off spinning to save battery: the ball holds still and the ring still fills.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Picker("Like animation", selection: $settings.likeAnimation) {
+                    ForEach(VizorSettings.LikeAnimation.allCases) { Text($0.label).tag($0) }
+                }
             }
 
-            Section("Player") {
+            Section {
                 Picker("Progress", selection: $settings.progressStyle) {
                     ForEach(VizorSettings.ProgressStyle.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                Toggle("Glow around the playhead", isOn: $settings.playheadGlow)
-                    .disabled(settings.progressStyle != .waveform)
-                Toggle("Time above the playhead", isOn: $settings.timeAbovePlayhead)
-                Picker("Like animation", selection: $settings.likeAnimation) {
-                    ForEach(VizorSettings.LikeAnimation.allCases) { Text($0.label).tag($0) }
+                if settings.progressStyle == .waveform {
+                    Toggle("Glow around the playhead", isOn: $settings.playheadGlow)
                 }
-                .pickerStyle(.segmented)
-                Toggle("Lyrics button", isOn: $settings.showLyricsButton)
-                Text("Lyrics come from LRCLIB (lrclib.net), a free community lyrics database. When you open lyrics, the song's title, artist, album and length are sent there to find them.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Time above the playhead", isOn: $settings.timeAbovePlayhead)
+            }
+
+            Section {
                 Toggle("Devices button", isOn: $settings.showDevicesButton)
-                Text("Move the music to your phone, speakers or TV. Needs the Spotify connection.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Picker("Volume side", selection: $settings.volumeSide) {
                     ForEach(VizorSettings.VolumeSide.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                Text("The Settings gear goes in the other top corner.")
-                    .font(.caption).foregroundStyle(.secondary)
+            } footer: {
+                Footer("Devices moves the music to your phone, speakers or TV, and needs the Spotify connection.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct LyricsPane: View {
+    @ObservedObject var settings = VizorSettings.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Lyrics button in the player", isOn: $settings.showLyricsButton)
+                Toggle("Current line in the notch, instead of the title", isOn: $settings.lyricLineInNotch)
+            } footer: {
+                Footer("Lyrics come from LRCLIB, a free community database. Vizor sends it the song's title, artist, album and length when you open lyrics, or for every song while the notch shows them.")
             }
         }
         .formStyle(.grouped)
@@ -402,9 +453,8 @@ struct SpotifyPane: View {
                         Button("Connect…") { SetupWindowController.shared.show() }
                     }
                 }
-                Text("Connecting enables the heart (Liked Songs), repeat one and playing on other devices. Play, skip, seek, shuffle and volume work without it.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            } footer: {
+                Footer("Connecting adds the heart, repeat one and playing on other devices. Everything else works without it.")
             }
         }
         .formStyle(.grouped)

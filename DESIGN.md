@@ -21,6 +21,7 @@ disagree, the file wins for new work. Change the file first if a rule is wrong.
 ## Closed notch
 
 - Content sits snug against the camera housing, with no wide empty gaps. (HIG)
+  The notch is only as wide as the song needs.
 - Both sides read as one piece: same text size, same colour, balanced weight. (HIG)
 - Margins are even on both sides, and inner corners follow the outer curve:
   inner radius = outer radius − margin. (HIG)
@@ -37,8 +38,8 @@ System font only. Use these sizes and nothing in between:
 |---|---|---|
 | Current lyric line | 18 | Bold |
 | Player title | 15 | Semibold |
-| Text in the player: artist, rows, messages | 13 | Regular; Semibold when selected or tappable |
-| Closed notch | 11 | Semibold title, Medium artist |
+| Text in the player: artist, rows, messages | 13 | Regular; Semibold when selected, or for a button |
+| Closed notch, and the artist under a 13 pt title | 11 | Semibold title, Medium artist |
 | Times and small notes | 10 | Medium, monospaced digits |
 
 - Sizes the user can change in Settings scale from these defaults.
@@ -54,7 +55,7 @@ System font only. Use these sizes and nothing in between:
 | Secondary: supporting text, inactive icons | White 60% |
 | Disabled | White 35% |
 | Tracks and discs | White 15% |
-| Hover disc | White 12% |
+| Hover disc | White 12% (20% on the play button's disc) |
 | On, playing, played | Album or chosen colour |
 
 - Readable text needs a contrast of at least 4.5:1: white 50% or brighter. Large
@@ -62,9 +63,13 @@ System font only. Use these sizes and nothing in between:
 - Colour is never the only sign that something is on. Pair it with a filled
   symbol, a dot or a label. (HIG)
 
+- The closed notch's text takes the album colour. In the player the title is white
+  and the artist secondary, so colour is left for progress and whatever is on.
+
 ## Space and shape
 
-- Gaps are 4, 8, 12, 16 or 24 pt. Related things sit closer than unrelated ones.
+- Tight and light: use the smallest gap that still separates things. Gaps are 4,
+  8, 12, 16, 20 or 24 pt (2 between a title and its artist). Related things sit closer than unrelated ones.
 - One side margin per screen; text, art and icons all line up with it. Align the
   visible glyph, not its hit area.
 - Clickable areas are at least 28 × 28 pt.
@@ -102,7 +107,7 @@ System font only. Use these sizes and nothing in between:
    `.build/renders`. They are the app's real views with made-up songs.
 2. Check them against this file, including long titles, missing artwork, paused
    and empty states.
-3. Get the pictures approved before installing the change.
+3. Get the pictures approved before installing the change, unless asked to go ahead.
 
 The pictures can't show motion or hover. Windows are drawn as if in the
 background, so switches and default buttons look grey. The dashed outline is the

@@ -132,9 +132,9 @@ struct SetupView: View {
             StepHeader(title: "Connect your Spotify account",
                        subtitle: "Vizor already plays, pauses, skips, seeks and changes volume. Connecting adds:")
             VStack(alignment: .leading, spacing: 8) {
-                Label("♥ to save songs to Liked Songs", systemImage: "heart.fill")
+                Label("Save songs to Liked Songs", systemImage: "heart.fill")
                 Label("Repeat one song", systemImage: "repeat.1")
-                Label("Play on your phone, speakers or TV", systemImage: "hifispeaker.2.fill")
+                Label("Play on your phone, speakers or TV", systemImage: "hifispeaker.fill")
             }
             .foregroundStyle(.primary)
             .symbolRenderingMode(.hierarchical)
