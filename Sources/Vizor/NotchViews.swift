@@ -1556,8 +1556,7 @@ struct MarqueeText: View {
     /// notch isn't redrawn every frame.
     private var scrolling: some View {
         LayerMarquee(text: text, size: size, weight: Self.nsWeight(weight), colour: NSColor(color),
-                     width: width, speed: speed, pause: pause, gap: gap, start: start,
-                     savesBattery: VizorSettings.shared.savesBattery)
+                     width: width, speed: speed, pause: pause, gap: gap, start: start)
             .frame(width: width, alignment: .leading)
             .onChange(of: text) { start = Date() }
     }
@@ -1641,7 +1640,6 @@ struct SplitTickerSegment: View {
         } else {
             LayerMarquee(text: text, size: size, weight: MarqueeText.nsWeight(weight), colour: NSColor(color),
                          width: segmentWidth, speed: speed, pause: pause, gap: gap, start: start,
-                         savesBattery: VizorSettings.shared.savesBattery,
                          windowOffset: side == .right ? leftWidth : 0, scrollsBeyond: leftWidth, copies: 3,
                          leadingFade: side == .left ? 0.08 : 0, trailingFade: side == .right ? 0.08 : 0)
                 .frame(width: segmentWidth, alignment: .leading)

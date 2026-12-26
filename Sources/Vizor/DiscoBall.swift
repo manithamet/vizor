@@ -101,11 +101,11 @@ final class DiscoBallView: NSView {
         schedule()
     }
 
-    /// 15 frames a second while turning or coasting; otherwise once a second
+    /// 10 frames a second (two degrees each) while turning or coasting; otherwise once a second
     /// while playing (the ring), and not at all when paused and still.
     private func schedule() {
         let turning = spins && (playing || Date() < coastUntil)
-        let interval: TimeInterval? = turning ? 1.0 / 15 : (playing ? 1 : nil)
+        let interval: TimeInterval? = turning ? 1.0 / 10 : (playing ? 1 : nil)
         if let current = timer, current.isValid, current.timeInterval == interval { return }
         timer?.invalidate()
         timer = nil
