@@ -217,3 +217,13 @@ final class LyricsStore: ObservableObject {
         }
     }
 }
+
+#if VIZOR_RENDER
+extension LyricsStore {
+    /// Made-up lyrics for render.sh; also stops `load` from asking LRCLIB.
+    func setSample(_ sample: State) {
+        loadedKey = SpotifyPlayer.shared.trackURI
+        state = sample
+    }
+}
+#endif

@@ -106,10 +106,14 @@ extension AppDelegate: NSMenuDelegate {
 @main
 enum VizorMain {
     static func main() {
+        #if VIZOR_RENDER
+        Render.run()   // draws every screen to PNGs and exits (render.sh)
+        #else
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         app.run()
+        #endif
     }
 }

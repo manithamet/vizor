@@ -466,10 +466,41 @@ enum AppleScript {
     static func run(_ source: String) async -> NSAppleEventDescriptor? {
         await withCheckedContinuation { continuation in
             queue.async {
+                #if VIZOR_RENDER
+                continuation.resume(returning: nil)   // render.sh never controls Spotify
+                #else
                 var error: NSDictionary?
                 let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
                 continuation.resume(returning: error == nil ? result : nil)
+                #endif
             }
         }
     }
 }
+
+#if VIZOR_RENDER
+extension SpotifyPlayer {
+    /// Made-up playback for render.sh.
+    func setSample(title: String, artist: String, artwork: NSImage?, playing: Bool = true,
+                   position: Double = 97, duration: Double = 228, liked: Bool = true,
+                   shuffle: Bool = true, repeatMode: RepeatMode = .off) {
+        isRunning = true
+        isPlaying = playing
+        self.title = title
+        self.artist = artist
+        album = "Sample"
+        trackURI = "spotify:track:sample"
+        self.duration = duration
+        basePosition = position
+        positionDate = Date()
+        isLiked = liked
+        self.shuffle = shuffle
+        self.repeatMode = repeatMode
+        volume = 60
+        self.artwork = artwork
+        let average = artwork.flatMap(Self.averageColour(of:))
+        accent = average.map { Color(nsColor: Self.boosted($0)) } ?? .white
+        accentPlain = average.map { Color(nsColor: Self.lifted($0)) } ?? .white
+    }
+}
+#endif

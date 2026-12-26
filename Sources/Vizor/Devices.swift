@@ -142,3 +142,9 @@ struct DevicesPanel: View {
         .frame(minHeight: Self.rowHeight)
     }
 }
+
+#if VIZOR_RENDER
+extension DeviceStore {
+    func setSample(_ devices: [SpotifyWeb.Device]) { state = .loaded(devices) }
+}
+#endif

@@ -13,6 +13,9 @@ enum Keychain {
     private static let service = "com.manithamet.vizor"
 
     static func read(_ account: String) -> String? {
+        #if VIZOR_RENDER
+        return nil   // render.sh never touches the real sign-in
+        #else
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -25,6 +28,7 @@ enum Keychain {
               let data = result as? Data
         else { return nil }
         return String(data: data, encoding: .utf8)
+        #endif
     }
 
     @discardableResult

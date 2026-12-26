@@ -926,6 +926,18 @@ struct PlayPauseButton: View {
     }
 }
 
+extension View {
+    /// render.sh's capture skips the filter SwiftUI tints some symbols with, so
+    /// there they are flattened first. Does nothing in the app.
+    @ViewBuilder func flattenedForRender() -> some View {
+        #if VIZOR_RENDER
+        drawingGroup()
+        #else
+        self
+        #endif
+    }
+}
+
 struct PressableButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -957,6 +969,7 @@ struct ControlButton: View {
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(tint)
                 .padding(Self.glyphPad)
+                .flattenedForRender()
                 .background(Circle().fill(.white.opacity(hovering ? 0.12 : 0)))
                 .frame(width: box.width, height: box.height, alignment: alignment)
                 .contentShape(Rectangle())

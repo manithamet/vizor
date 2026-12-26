@@ -529,3 +529,10 @@ final class SpotifyWeb: ObservableObject {
             .replacingOccurrences(of: "=", with: "")
     }
 }
+
+#if VIZOR_RENDER
+extension SpotifyWeb {
+    /// Looks connected for render.sh. There is no token, so no request can be sent.
+    func setSample(connected: Bool) { isConnected = connected }
+}
+#endif
