@@ -388,6 +388,13 @@ final class NotchWindowController {
             model.peekSide = nil
         }
         model.isHovering = false
+        if VizorSettings.shared.savesBattery {
+            // A plain fade that macOS runs by itself, without Vizor drawing each frame.
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.15
+            panel?.contentView?.layer?.add(fade, forKey: "open")
+        }
         model.isOpen = open
         setIgnoresMouse(!open)
         if open {

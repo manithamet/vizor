@@ -77,12 +77,21 @@ enum Render {
         closed("closed-uneven") { song(title: "Tide", artist: "The Paper Lantern Society") }
         closed("closed-no-shrink") { settings.shrinkToFit = false; song(title: "Tide", artist: "Oona") }
 
+        closed("closed-battery") {
+            settings.batterySaver = .always
+            song(title: "Every Window on the Harbour Road Is Lit")
+        }
+
         // Open
         open("open-default") {}
         open("open-bar") { settings.progressStyle = .bar; settings.timeAbovePlayhead = false }
         open("open-paused-long") {
             song(title: "Every Window on the Harbour Road Is Lit", artist: "The Paper Lantern Society",
                  playing: false, liked: false)
+        }
+        open("open-battery") {
+            settings.batterySaver = .always
+            song(title: "Every Window on the Harbour Road Is Lit", artist: "The Paper Lantern Society")
         }
         open("open-no-artwork") { song(hasArt: false) }
         open("open-coloured") { settings.titleStyle = .coloured }
@@ -141,6 +150,7 @@ enum Render {
         settings.textColour = .album
         settings.notchIndicator = .discoBall
         settings.hideWhenPaused = false
+        settings.batterySaver = .never
         settings.progressStyle = .waveform
         settings.timeAbovePlayhead = true
         model.panel = .none

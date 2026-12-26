@@ -37,13 +37,13 @@ struct DiscoBallIndicator: NSViewRepresentable {
     /// Off: the ball holds still and only redraws once a second for the ring.
     var spins = true
     var playing: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keepsStill) private var keepsStill
 
     func makeNSView(context: Context) -> DiscoBallView { DiscoBallView() }
 
     func updateNSView(_ view: DiscoBallView, context: Context) {
         view.configure(showRing: showRing, colour: NSColor(colour).usingColorSpace(.sRGB)?.cgColor ?? .white,
-                       accent: colour, style: style, spins: spins && !reduceMotion, playing: playing)
+                       accent: colour, style: style, spins: spins && !keepsStill, playing: playing)
     }
 }
 

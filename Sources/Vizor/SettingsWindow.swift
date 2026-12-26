@@ -27,6 +27,19 @@ final class VizorSettings: ObservableObject {
         var label: String { rawValue.capitalized }
     }
 
+    /// When to give up movement for a longer battery life.
+    enum BatterySaver: String, CaseIterable, Identifiable {
+        case never, lowPowerMode, always
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .never: return "Never"
+            case .lowPowerMode: return "In Low Power Mode"
+            case .always: return "Always"
+            }
+        }
+    }
+
     enum ArtistSide: String, CaseIterable, Identifiable {
         case left, right
         var id: String { rawValue }
@@ -123,8 +136,15 @@ final class VizorSettings: ObservableObject {
     /// The closed notch shows the line being sung in place of the song title.
     @Published var lyricLineInNotch: Bool { didSet { defaults.set(lyricLineInNotch, forKey: "lyricLineInNotch") } }
 
+    @Published var batterySaver: BatterySaver { didSet { defaults.set(batterySaver.rawValue, forKey: "batterySaver") } }
+    @Published private var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    /// Whether Vizor is keeping still to save battery right now.
+    var savesBattery: Bool { batterySaver == .always || (batterySaver == .lowPowerMode && lowPowerMode) }
+
     private init() {
         defaults.register(defaults: [
+            "batterySaver": BatterySaver.lowPowerMode.rawValue,
             "showMenuBarIcon": true, "marqueeWidth": 90.0, "scrollSpeed": ScrollSpeed.normal.rawValue,
             "showAlbumArt": true, "discoStyle": DiscoBall.Style.album.rawValue, "discoSpins": true,
             "hideWhenPaused": false, "hoverDelay": HoverDelay.short.rawValue,
@@ -188,6 +208,12 @@ final class VizorSettings: ObservableObject {
         titleTextSize = size("titleTextSize", TextSize.titleRange)
         lyricsTextSize = size("lyricsTextSize", TextSize.lyricsRange)
         lyricLineInNotch = defaults.bool(forKey: "lyricLineInNotch")
+        batterySaver = BatterySaver(rawValue: defaults.string(forKey: "batterySaver") ?? "") ?? .lowPowerMode
+        NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled }
+        }
     }
 
     // MARK: - Colour storage (#RRGGBB in sRGB)
@@ -335,6 +361,14 @@ struct GeneralPane: View {
                 }
             } footer: {
                 Footer("For the notch text, song indicator, progress and anything switched on. Very dark colours are lightened so they stay readable.")
+            }
+
+            Section {
+                Picker("Save battery", selection: $settings.batterySaver) {
+                    ForEach(VizorSettings.BatterySaver.allCases) { Text($0.label).tag($0) }
+                }
+            } footer: {
+                Footer("The player opens with a plain fade, long titles are cut short, and nothing spins, scrolls or pulses.")
             }
 
             Section {

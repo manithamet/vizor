@@ -204,6 +204,16 @@ let spotifyGreen = Color(red: 0.11, green: 0.73, blue: 0.33)
 
 // MARK: - Root
 
+private struct KeepsStillKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// Fade instead of moving, and loop nothing: Reduce Motion is on, or Vizor is saving battery.
+    var keepsStill: Bool {
+        get { self[KeepsStillKey.self] }
+        set { self[KeepsStillKey.self] = newValue }
+    }
+}
+
 struct NotchRootView: View {
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
@@ -214,6 +224,8 @@ struct NotchRootView: View {
     @ObservedObject var web = SpotifyWeb.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var hero
+
+    private var keepsStill: Bool { reduceMotion || settings.savesBattery }
 
     private enum Phase { case resting, peek, closed, open }
 
@@ -261,7 +273,7 @@ struct NotchRootView: View {
                 .frame(width: size.width, height: size.height)
                 .clipShape(shape)
                 .offset(x: phase == .peek ? model.peekOffset : 0)
-                .scaleEffect(model.isHovering && phase == .closed && !reduceMotion ? 1.04 : 1, anchor: .top)
+                .scaleEffect(model.isHovering && phase == .closed && !keepsStill ? 1.04 : 1, anchor: .top)
                 .transition(.opacity)
             }
             Spacer(minLength: 0)
@@ -269,8 +281,12 @@ struct NotchRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(shapeAnimation(to: phase), value: phase)
         // A new song or panel resizes the notch in place, without a bounce.
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: size)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.65), value: model.isHovering)
+        .animation(keepsStill ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: size)
+        .animation(keepsStill ? nil : .spring(response: 0.3, dampingFraction: 0.65), value: model.isHovering)
+        .environment(\.keepsStill, keepsStill)
+        // Animating means laying the player out for every frame. When saving battery
+        // it changes at once, and NotchWindowController fades between the two.
+        .transaction { if settings.savesBattery { $0.animation = nil; $0.disablesAnimations = true } }
         .preferredColorScheme(.dark)
     }
 
@@ -287,13 +303,14 @@ struct NotchRootView: View {
     /// a bouncy spring would dip a few points below the camera housing for a
     /// moment before coming back, which looks like the notch shrinking.
     private func shapeAnimation(to phase: Phase) -> Animation {
-        if reduceMotion { return .easeInOut(duration: 0.2) }
+        if keepsStill { return .easeInOut(duration: 0.2) }
         return phase == .open ? .spring(response: 0.42, dampingFraction: 0.8)
                               : .spring(response: 0.38, dampingFraction: 1)
     }
 
     private var openTransition: AnyTransition {
-        guard !reduceMotion else { return .opacity }
+        guard !settings.savesBattery else { return .identity }
+        guard !keepsStill else { return .opacity }
         return .asymmetric(
             insertion: .opacity
                 .combined(with: .scale(scale: 0.92, anchor: .top))
@@ -416,7 +433,7 @@ struct PeekView: View {
     let side: NotchModel.PeekSide
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var player = SpotifyPlayer.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keepsStill) private var keepsStill
     @State private var hovering = false
     @State private var taps = 0
 
@@ -456,8 +473,8 @@ struct PeekView: View {
         }
         .foregroundStyle(kind == .resume ? .white : .secondaryOnBlack)
         .symbolEffect(.bounce, value: taps)
-        .scaleEffect(hovering && !reduceMotion ? 1.15 : 1)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: hovering)
+        .scaleEffect(hovering && !keepsStill ? 1.15 : 1)
+        .animation(keepsStill ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: hovering)
     }
 }
 
@@ -666,7 +683,7 @@ struct LikeButton: View {
     @ObservedObject var web = SpotifyWeb.shared
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var settings = VizorSettings.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keepsStill) private var keepsStill
     @State private var bursts = 0
 
     var body: some View {
@@ -702,7 +719,7 @@ struct LikeButton: View {
         .contentTransition(.symbolEffect(.replace))
         .symbolEffect(.bounce, value: liked)
         .onChange(of: liked) { _, nowLiked in
-            if nowLiked && !reduceMotion && settings.likeAnimation != .off { bursts += 1 }
+            if nowLiked && !keepsStill && settings.likeAnimation != .off { bursts += 1 }
         }
     }
 }
@@ -916,7 +933,7 @@ struct VolumeControl: View {
     /// The player edge the icon sits on; the bar grows away from it.
     var edge: HorizontalAlignment = .leading
     @ObservedObject var player = SpotifyPlayer.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keepsStill) private var keepsStill
     @State private var open = false
     @State private var dragLevel: Double?
     @State private var collapseTask: Task<Void, Never>?
@@ -955,7 +972,7 @@ struct VolumeControl: View {
                 scheduleCollapse()
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.8),
+        .animation(keepsStill ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.8),
                    value: open)
         .onDisappear { collapseTask?.cancel() }
         .accessibilityElement(children: .ignore)
@@ -990,7 +1007,7 @@ struct VolumeControl: View {
                     dragLevel = nil
                 })
             .frame(width: barWidth)
-            .transition(reduceMotion ? .opacity
+            .transition(keepsStill ? .opacity
                         : .opacity.combined(with: .scale(scale: 0.2,
                                                          anchor: edge == .leading ? .leading : .trailing)))
     }
@@ -1045,11 +1062,11 @@ extension View {
 }
 
 struct PressableButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keepsStill) private var keepsStill
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.86 : 1)
+            .scaleEffect(configuration.isPressed && !keepsStill ? 0.86 : 1)
             .opacity(configuration.isPressed ? 0.8 : 1)
             .animation(.spring(response: 0.22, dampingFraction: 0.6), value: configuration.isPressed)
     }
@@ -1145,7 +1162,7 @@ struct LyricsPanel: View {
     @ObservedObject var store = LyricsStore.shared
     @ObservedObject var settings = VizorSettings.shared
     @ObservedObject var player = SpotifyPlayer.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keepsStill) private var keepsStill
 
     /// 26 pt at the default 18 pt text.
     static var lineHeight: CGFloat { VizorSettings.shared.lyricsText + 8 }
@@ -1214,14 +1231,14 @@ struct LyricsPanel: View {
                     .frame(height: Self.lineHeight)
                     .contentShape(Rectangle())
                     .onTapGesture { player.seek(to: lines[i].time) }
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .transition(keepsStill ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     .accessibilityLabel(lines[i].text.isEmpty ? "Instrumental" : lines[i].text)
                     .accessibilityHint("Jumps to this line")
                     .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
                     .accessibilityAction { player.seek(to: lines[i].time) }
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.85), value: current)
+        .animation(keepsStill ? nil : .spring(response: 0.45, dampingFraction: 0.85), value: current)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Lyrics")
     }
@@ -1266,7 +1283,7 @@ struct WaveformScrubber: View {
     @ObservedObject var player = SpotifyPlayer.shared
     @ObservedObject var model = NotchModel.shared
     @ObservedObject var settings = VizorSettings.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keepsStill) private var keepsStill
     @State private var dragFraction: Double?
     @State private var hovering = false
 
@@ -1293,7 +1310,7 @@ struct WaveformScrubber: View {
         let timeAbove = settings.timeAbovePlayhead
         let pillArea = timeAbove ? Self.pillArea : 0
         let trackHeight = Self.trackHeight(style)
-        let animating = style == .waveform && player.isPlaying && !reduceMotion
+        let animating = style == .waveform && player.isPlaying && !keepsStill
         let (from, to) = Self.gradient(for: model.colour)
         // Laying out the player is costly, so this only updates when a time shown
         // changes. WaveformView moves its lines and playhead by itself in between.
@@ -1517,13 +1534,13 @@ struct MarqueeText: View {
     var pause: Double = 1.6     // seconds at the start of each loop
     private let gap: CGFloat = 28
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keepsStill) private var keepsStill
     @State private var start = Date()
 
     private var textWidth: CGFloat { Self.measure(text, size: size, weight: weight) }
 
     var body: some View {
-        if reduceMotion {
+        if keepsStill {
             Text(text)
                 .font(.system(size: size, weight: weight))
                 .foregroundStyle(color)
@@ -1597,10 +1614,10 @@ struct SplitTickerSegment: View {
     var pause: Double = 1.6
     private let gap: CGFloat = 28
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keepsStill) private var keepsStill
 
     var body: some View {
-        if reduceMotion {
+        if keepsStill {
             Text(side == .left ? text : "")
                 .font(.system(size: size, weight: weight))
                 .foregroundStyle(color)

@@ -95,6 +95,8 @@ System font only. Use these sizes and nothing in between:
 - Under half a second, except celebrations such as the heart.
 - Glows are soft, follow the thing that glows, and show no box or hard edge.
 - With Reduce Motion on, fade instead of moving, and nothing loops.
+- When saving battery nothing animates: the player opens and closes with a plain
+  fade run by Core Animation.
 - Idle animation stays cheap: Core Animation or a low frame rate, and none
   while paused.
 
