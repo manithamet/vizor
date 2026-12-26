@@ -1526,9 +1526,22 @@ struct MarqueeText: View {
     }
 
     static func measure(_ text: String, size: CGFloat, weight: Font.Weight) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: size, weight: nsWeight(weight))
-        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let nsWeight = nsWeight(weight)
+        let key = "\(size)|\(nsWeight.rawValue)|\(text)" as NSString
+        if let known = widths.object(forKey: key) { return CGFloat(known.doubleValue) }
+        let font = NSFont.systemFont(ofSize: size, weight: nsWeight)
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        widths.setObject(NSNumber(value: Double(width)), forKey: key)
+        return width
     }
+
+    /// The notch's size depends on its text and is checked on every mouse move,
+    /// so widths are remembered instead of measured each time.
+    private static let widths: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 200
+        return cache
+    }()
 
     static func nsWeight(_ w: Font.Weight) -> NSFont.Weight {
         switch w {
